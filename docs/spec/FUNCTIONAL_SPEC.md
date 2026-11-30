@@ -172,7 +172,20 @@ Wording: **must** = required for v1.
 ## 4. Device identity rules
 
 - **FR-066** A device is recognised by its stable Windows identifier, so custom name, icon,
-  order and visibility survive unplug/replug and restarts.
+  order and visibility survive unplug/replug and restarts. Windows sometimes deletes an
+  identifier for good and gives the device a new one (its driver reinstalled, for example
+  by a manufacturer's software update); the deleted identifier can never come back. A
+  remembered device whose identifier Windows no longer knows in any state:
+  - is taken over by a never-seen available device with the same Windows name: the new
+    identifier replaces the old one in place, so position, custom name, icon and
+    visibility are kept (the first such entry in list order, if several);
+  - is removed by itself when another remembered device that Windows still knows has the
+    same Windows name (the same device, already known under its new identifier, which
+    keeps its own settings and takes the custom name and icon of the removed entry when
+    it has none of its own); so once one of several deleted entries with the same name
+    has been taken over, the others are removed too;
+  - otherwise stays listed as disconnected (FR-089) until its device comes back.
+  A device Windows still knows, even as absent for good, is never removed by itself.
 - **FR-067** Automatic icon choice uses the device type declared by Windows (speakers,
   headphones, headset, display/TV, microphone…), with a generic fallback.
 - **FR-068** Icon catalogue for manual choice: a large, visually consistent set drawn in a

@@ -659,6 +659,18 @@ impl AudioEngine for Engine {
         &self.state.devices[flow.index()]
     }
 
+    fn is_erased(&self, device_id: &str) -> bool {
+        let Some(core) = &self.core else { return false };
+        let id = wide(device_id);
+        // SAFETY: `id` is a NUL-terminated buffer that outlives the call. Windows answers
+        // "not found" only for an identifier it has no endpoint for (measured: a deleted
+        // identity and a made-up one; a device absent for good is still found).
+        match unsafe { core.enumerator.GetDevice(pcwstr(&id)) } {
+            Ok(_) => false,
+            Err(error) => error.code() == windows::Win32::Foundation::ERROR_NOT_FOUND.to_hresult(),
+        }
+    }
+
     fn default_device(&self, flow: Flow, role: Role) -> Option<&str> {
         self.state.defaults[flow.index()][role.index()].as_deref()
     }

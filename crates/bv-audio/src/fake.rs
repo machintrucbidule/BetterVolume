@@ -17,6 +17,8 @@ use crate::{
 pub struct FakeEngine {
     /// Device lists, indexed by [`Flow::index`].
     pub devices: [Vec<DeviceInfo>; 2],
+    /// Identifiers Windows no longer knows at all (its identity was deleted).
+    pub erased: Vec<String>,
     /// Defaults, indexed by [`Flow::index`] then [`Role::index`].
     pub defaults: [[Option<String>; 2]; 2],
     /// Volume and mute of each device, by identifier (a missing entry reads as 50 %,
@@ -93,6 +95,10 @@ impl FakeEngine {
 impl AudioEngine for FakeEngine {
     fn devices(&self, flow: Flow) -> &[DeviceInfo] {
         &self.devices[flow.index()]
+    }
+
+    fn is_erased(&self, device_id: &str) -> bool {
+        self.erased.iter().any(|id| id == device_id)
     }
 
     fn default_device(&self, flow: Flow, role: Role) -> Option<&str> {

@@ -263,11 +263,14 @@ impl<E: AudioEngine> App<E> {
         ellipsize(&tooltip, TOOLTIP_MAX_UNITS).into_owned()
     }
 
-    /// Adds never-seen available devices to the settings lists (FR-044).
+    /// Adds never-seen available devices to the settings lists (FR-044), and settles the
+    /// entries whose identity Windows deleted (FR-066).
     fn learn_devices(&mut self) {
         for flow in Flow::ALL {
-            let live = self.engine.devices(flow);
-            self.dirty |= devices::learn(self.settings.devices.list_mut(flow), live);
+            let engine = &self.engine;
+            let live = engine.devices(flow);
+            let list = self.settings.devices.list_mut(flow);
+            self.dirty |= devices::learn(list, live, |id| engine.is_erased(id));
         }
     }
 }
@@ -495,6 +498,36 @@ mod tests {
         app.engine.pending = Changes { devices: true, ..Changes::default() };
         app.on_audio_signals();
         assert_eq!(app.settings.devices.inputs, [known("mic", "Mic")]);
+    }
+
+    #[test]
+    fn identities_windows_deleted_are_settled_with_the_device_lists() {
+        // Remembered: a headset under an identity Windows deleted, renamed by the user,
+        // and the same headset learnt twice before under identities also deleted.
+        let mut settings = Settings::default();
+        settings.devices.outputs = vec![
+            KnownDevice { custom_name: Some("Mine".into()), ..known("old", "Headset") },
+            known("spk", "Speakers"),
+        ];
+        settings.devices.inputs = vec![known("mic1", "Mic"), known("mic2", "Mic")];
+        let mut engine = speakers().with_device(Flow::Input, device("mic2", "Mic"));
+        engine.erased = vec!["old".into(), "mic1".into()];
+        let mut app = App::new(engine, settings, Language::ENGLISH);
+        // At start: the deleted microphone identity goes (known again as mic2); the
+        // headset is not back yet, so its entry stays.
+        assert_eq!(app.settings.devices.inputs, [known("mic2", "Mic")]);
+        assert_eq!(app.settings.devices.outputs.len(), 2);
+        assert!(app.take_dirty());
+
+        // The headset comes back under a new identity: it takes over its entry.
+        app.engine.devices[Flow::Output.index()].push(device("new", "Headset"));
+        app.engine.pending = Changes { devices: true, ..Changes::default() };
+        app.on_audio_signals();
+        let outputs = &app.settings.devices.outputs;
+        assert_eq!(outputs[0].id, "new");
+        assert_eq!(outputs[0].custom_name.as_deref(), Some("Mine"));
+        assert_eq!(outputs.len(), 2);
+        assert!(app.take_dirty());
     }
 
     #[test]

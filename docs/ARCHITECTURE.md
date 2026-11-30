@@ -240,7 +240,11 @@ silent.
 - `bv_audio::Engine` lives on the UI thread (COM single-threaded apartment). It keeps a
   snapshot (device lists, defaults per flow and role, endpoint volume of the current
   output and input, sessions) that the accessors of `AudioEngine` return without calling
-  Windows.
+  Windows. The exception is `AudioEngine::is_erased` (FR-066): it asks Windows
+  (`IMMDeviceEnumerator::GetDevice`) whether an identifier still has an endpoint in any
+  state; only `ERROR_NOT_FOUND` counts as erased, any other answer as known. The
+  application asks it only for remembered devices missing from the device lists, when
+  those lists are re-read (`bv_core::devices::learn`).
 - Callbacks (`signals.rs`) push a typed `Signal` into an `mpsc` channel and call the
   `Notify` function; the application passes one that calls `bv_shell::Waker::wake`. The
   waker posts one message to the hidden window and coalesces bursts until the UI thread

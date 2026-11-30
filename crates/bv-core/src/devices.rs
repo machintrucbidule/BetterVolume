@@ -64,7 +64,26 @@ pub struct VisibleDevice<'a> {
 /// Windows name ("2 Speakers" before "10 Headset", case ignored), so a first start
 /// shows a predictable order rather than the arbitrary Windows one. The Windows name of
 /// every known device Windows still reports is kept up to date (FR-089).
-pub fn learn(known: &mut Vec<KnownDevice>, live: &[DeviceInfo]) -> bool {
+///
+/// `erased` tells whether Windows no longer knows an identifier at all (FR-066): Windows
+/// deleted that identity, typically when it reinstalled the device's driver and gave the
+/// device a new one, so it can never come back. It is asked only for known devices
+/// absent from `live`, and must answer `false` when in doubt. Such an entry
+///
+/// - is taken over by a never-seen device with the same Windows name: the new identifier
+///   replaces the old one in place, so the device keeps its position, custom name, icon
+///   and visibility;
+/// - is removed when another device of the list that Windows still knows has the same
+///   Windows name (the same device, already known under its new identity: that entry
+///   keeps its own settings, and takes the custom name and icon of the removed one when
+///   it has none of its own); this also removes the other deleted entries of a name
+///   once one of them was taken over;
+/// - otherwise stays, listed as disconnected (FR-089), until its device comes back.
+pub fn learn(
+    known: &mut Vec<KnownDevice>,
+    live: &[DeviceInfo],
+    erased: impl Fn(&str) -> bool,
+) -> bool {
     let mut renamed = false;
     for entry in known.iter_mut() {
         let reported = live.iter().find(|d| d.id == entry.id).map(|d| d.windows_name.as_str());
@@ -74,6 +93,15 @@ pub fn learn(known: &mut Vec<KnownDevice>, live: &[DeviceInfo]) -> bool {
             renamed = true;
         }
     }
+    // Entries whose identity Windows deleted (a repeated identifier is judged once).
+    let mut gone: Vec<bool> = Vec::with_capacity(known.len());
+    for (position, entry) in known.iter().enumerate() {
+        let is_gone = match known[..position].iter().position(|k| k.id == entry.id) {
+            Some(first) => gone[first],
+            None => !live.iter().any(|d| d.id == entry.id) && erased(&entry.id),
+        };
+        gone.push(is_gone);
+    }
     let mut new: Vec<&DeviceInfo> = Vec::new();
     for device in live {
         let seen = known.iter().any(|k| k.id == device.id) || new.iter().any(|d| d.id == device.id);
@@ -82,8 +110,62 @@ pub fn learn(known: &mut Vec<KnownDevice>, live: &[DeviceInfo]) -> bool {
         }
     }
     new.sort_by(|a, b| natural_cmp(&a.windows_name, &b.windows_name).then_with(|| a.id.cmp(&b.id)));
-    let changed = renamed || !new.is_empty();
-    known.extend(new.into_iter().map(KnownDevice::seen));
+    let mut changed = renamed;
+    for device in new {
+        let heir = (0..known.len()).find(|&i| {
+            gone[i]
+                && !device.windows_name.is_empty()
+                && known[i].windows_name == device.windows_name
+        });
+        match heir {
+            Some(i) => {
+                // Every entry of the deleted identifier is taken over (the first counts).
+                let old = known[i].id.clone();
+                for (entry, gone) in known.iter_mut().zip(gone.iter_mut()) {
+                    if entry.id == old {
+                        entry.id.clone_from(&device.id);
+                        *gone = false;
+                    }
+                }
+            }
+            None => {
+                known.push(KnownDevice::seen(device));
+                gone.push(false);
+            }
+        }
+        changed = true;
+    }
+    // A deleted identity of a device Windows still knows under another one goes. Its
+    // custom name and icon pass to the first such entry when it has none of its own (the
+    // new identity may have been learnt before the old one was deleted).
+    for i in 0..known.len() {
+        if !gone[i] || known[i].windows_name.is_empty() {
+            continue;
+        }
+        let heir =
+            (0..known.len()).find(|&j| !gone[j] && known[j].windows_name == known[i].windows_name);
+        if let Some(j) = heir {
+            if known[j].custom_name().is_none() && known[i].custom_name().is_some() {
+                known[j].custom_name = known[i].custom_name.clone();
+            }
+            if known[j].icon.is_none() && known[i].icon.is_some() {
+                known[j].icon = known[i].icon.clone();
+            }
+        }
+    }
+    let still_known: Vec<String> = known
+        .iter()
+        .zip(&gone)
+        .filter(|(entry, gone)| !**gone && !entry.windows_name.is_empty())
+        .map(|(entry, _)| entry.windows_name.clone())
+        .collect();
+    let mut index = 0;
+    known.retain(|entry| {
+        let drop = gone[index] && still_known.contains(&entry.windows_name);
+        index += 1;
+        changed |= drop;
+        !drop
+    });
     changed
 }
 
@@ -392,6 +474,11 @@ mod order_tests {
     use super::*;
     use crate::audio::DeviceState;
 
+    /// Windows still knows every identifier.
+    fn never(_: &str) -> bool {
+        false
+    }
+
     fn device(id: &str, name: &str) -> DeviceInfo {
         DeviceInfo {
             id: id.into(),
@@ -411,11 +498,11 @@ mod order_tests {
             device("d", "Barre de son"),
             device("old", "0 First"),
         ];
-        assert!(learn(&mut known, &live));
+        assert!(learn(&mut known, &live, never));
         let ids: Vec<&str> = known.iter().map(|k| k.id.as_str()).collect();
         // Already known devices keep their place; new ones follow, sorted.
         assert_eq!(ids, ["old", "b", "a", "d", "c"]);
-        assert!(!learn(&mut known, &live), "nothing new the second time");
+        assert!(!learn(&mut known, &live, never), "nothing new the second time");
     }
 
     #[test]
@@ -461,6 +548,20 @@ mod tests {
 
     fn ids<'a>(list: &[VisibleDevice<'a>]) -> Vec<&'a str> {
         list.iter().map(|v| v.info.id.as_str()).collect()
+    }
+
+    /// Windows still knows every identifier.
+    fn never(_: &str) -> bool {
+        false
+    }
+
+    /// A remembered device, with the Windows name recorded when it was last seen.
+    fn remembered(id: &str, windows_name: &str) -> KnownDevice {
+        KnownDevice { windows_name: windows_name.into(), ..KnownDevice::new(id) }
+    }
+
+    fn known_ids(list: &[KnownDevice]) -> Vec<&str> {
+        list.iter().map(|k| k.id.as_str()).collect()
     }
 
     #[test]
@@ -588,13 +689,13 @@ mod tests {
     #[test]
     fn learning_records_and_refreshes_windows_names() {
         let mut list = vec![known("a")];
-        assert!(learn(&mut list, &[named("a", "Speakers"), named("b", "Headset")]));
+        assert!(learn(&mut list, &[named("a", "Speakers"), named("b", "Headset")], never));
         assert_eq!(list[0].windows_name, "Speakers");
         assert_eq!(list[1], KnownDevice { windows_name: "Headset".into(), ..known("b") });
         // Renamed in Windows: recorded; an empty name never replaces a recorded one.
-        assert!(learn(&mut list, &[named("a", "Desk speakers")]));
+        assert!(learn(&mut list, &[named("a", "Desk speakers")], never));
         assert_eq!(list[0].windows_name, "Desk speakers");
-        assert!(!learn(&mut list, &[named("a", "")]));
+        assert!(!learn(&mut list, &[named("a", "")], never));
         assert_eq!(list[0].windows_name, "Desk speakers");
     }
 
@@ -632,10 +733,10 @@ mod tests {
             device("d", DeviceState::Disabled),
             active("e"),
         ];
-        assert!(learn(&mut list, &live));
+        assert!(learn(&mut list, &live, never));
         let ids: Vec<&str> = list.iter().map(|k| k.id.as_str()).collect();
         assert_eq!(ids, ["a", "b", "e"]);
-        assert!(!learn(&mut list, &live), "learning twice changes nothing");
+        assert!(!learn(&mut list, &live, never), "learning twice changes nothing");
     }
 
     #[test]
@@ -643,7 +744,124 @@ mod tests {
         let mut list = vec![hidden("a"), renamed("b", "Mine")];
         list.iter_mut().for_each(|k| k.windows_name = format!("Windows {}", k.id));
         let before = list.clone();
-        assert!(!learn(&mut list, &[active("b"), active("a")]));
+        assert!(!learn(&mut list, &[active("b"), active("a")], never));
         assert_eq!(list, before);
+    }
+
+    #[test]
+    fn deleted_identities_of_a_device_known_again_are_removed() {
+        // The same headset remembered under two identities Windows deleted, then known
+        // under its current one: only the current one stays, with its own settings.
+        let mut list = vec![
+            remembered("tv", "TV"),
+            KnownDevice { hidden: true, ..remembered("old1", "Headset") },
+            remembered("bt", "Earbuds"),
+            KnownDevice { icon: Some("x".into()), ..remembered("old2", "Headset") },
+            KnownDevice { hidden: true, ..remembered("now", "Headset") },
+        ];
+        let live = [named("tv", "TV"), named("now", "Headset")];
+        let erased = |id: &str| id.starts_with("old");
+        assert!(learn(&mut list, &live, erased));
+        assert_eq!(known_ids(&list), ["tv", "bt", "now"]);
+        assert!(list[2].hidden, "the current entry keeps its own visibility");
+        // It had no icon of its own: the removed entry's passes to it.
+        assert_eq!(list[2].icon.as_deref(), Some("x"));
+        assert!(!learn(&mut list, &live, erased), "nothing more to do");
+    }
+
+    #[test]
+    fn a_device_known_again_keeps_its_own_name_and_icon() {
+        let mut list = vec![
+            KnownDevice {
+                custom_name: Some("Old".into()),
+                icon: Some("old".into()),
+                ..remembered("gone", "Headset")
+            },
+            KnownDevice {
+                custom_name: Some("Mine".into()),
+                icon: Some("mine".into()),
+                ..remembered("now", "Headset")
+            },
+            KnownDevice { custom_name: Some("Spare".into()), ..remembered("gone2", "Mic") },
+            remembered("mic", "Mic"),
+        ];
+        let live = [named("now", "Headset"), named("mic", "Mic")];
+        assert!(learn(&mut list, &live, |id| id.starts_with("gone")));
+        assert_eq!(known_ids(&list), ["now", "mic"]);
+        assert_eq!(list[0].custom_name.as_deref(), Some("Mine"));
+        assert_eq!(list[0].icon.as_deref(), Some("mine"));
+        // Without a name of its own, the removed entry's name passes to it.
+        assert_eq!(list[1].custom_name.as_deref(), Some("Spare"));
+    }
+
+    #[test]
+    fn a_device_back_under_a_new_identity_takes_over_its_entry() {
+        let old = KnownDevice {
+            custom_name: Some("Mine".into()),
+            hidden: true,
+            icon: Some("headset".into()),
+            ..remembered("old", "Headset")
+        };
+        let mut list = vec![remembered("tv", "TV"), old.clone(), remembered("spk", "Speakers")];
+        let live = [named("tv", "TV"), named("spk", "Speakers"), named("new", "Headset")];
+        assert!(learn(&mut list, &live, |id| id == "old"));
+        assert_eq!(known_ids(&list), ["tv", "new", "spk"], "same place, no new entry");
+        assert_eq!(list[1], KnownDevice { id: "new".into(), ..old });
+        assert!(!learn(&mut list, &live, |id| id == "old"));
+    }
+
+    #[test]
+    fn the_first_of_several_deleted_identities_is_taken_over() {
+        let mut list = vec![
+            KnownDevice { custom_name: Some("First".into()), ..remembered("old1", "Headset") },
+            remembered("old2", "Headset"),
+            remembered("old1", "Headset"),
+        ];
+        let live = [named("new", "Headset")];
+        assert!(learn(&mut list, &live, |id| id.starts_with("old")));
+        // The repeated identifier follows its first entry; the other deleted one goes.
+        assert_eq!(known_ids(&list), ["new", "new"]);
+        assert_eq!(list[0].custom_name.as_deref(), Some("First"));
+    }
+
+    #[test]
+    fn deleted_identities_without_a_successor_stay() {
+        let mut list = vec![remembered("old", "Headset"), remembered("tv", "TV")];
+        let before = list.clone();
+        // Nothing else carries its name: kept as disconnected until the device returns.
+        assert!(!learn(&mut list, &[named("tv", "TV")], |id| id == "old"));
+        assert_eq!(list, before);
+        // A different new device does not take it over; an unavailable one neither.
+        let live = [
+            named("tv", "TV"),
+            named("other", "Speakers"),
+            DeviceInfo { state: DeviceState::Unplugged, ..named("off", "Headset") },
+        ];
+        assert!(learn(&mut list, &live, |id| id == "old"));
+        assert_eq!(known_ids(&list), ["old", "tv", "other"]);
+        // An entry without a recorded name is never matched.
+        let mut list = vec![known("old")];
+        assert!(learn(
+            &mut list,
+            &[DeviceInfo { windows_name: String::new(), ..active("new") }],
+            |id| id == "old"
+        ));
+        assert_eq!(known_ids(&list), ["old", "new"]);
+    }
+
+    #[test]
+    fn devices_windows_still_knows_are_never_judged_or_removed() {
+        // Not reported (not present) but still known to Windows: kept, even when a device
+        // of the same name is connected (two identical devices, a channel of each).
+        let mut list = vec![remembered("a", "Headset"), remembered("b", "Headset")];
+        let asked = std::cell::RefCell::new(Vec::new());
+        let erased = |id: &str| {
+            asked.borrow_mut().push(id.to_owned());
+            false
+        };
+        assert!(!learn(&mut list, &[named("b", "Headset")], erased));
+        assert_eq!(known_ids(&list), ["a", "b"]);
+        // Only the identifiers Windows did not report are asked about.
+        assert_eq!(*asked.borrow(), ["a"]);
     }
 }

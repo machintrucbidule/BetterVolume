@@ -56,6 +56,24 @@ fn has_output(engine: &Engine) -> bool {
 }
 
 #[test]
+fn only_identifiers_windows_has_no_device_for_are_erased() {
+    let (engine, _wakes) = new_engine();
+    for flow in Flow::ALL {
+        for device in engine.devices(flow) {
+            assert!(!engine.is_erased(&device.id), "a listed device is known to Windows");
+        }
+    }
+    // Shaped like a real identifier, but no endpoint has it. Without an audio service
+    // (a CI runner may have none) nothing can be told, and nothing is called erased.
+    let made_up = "{0.0.0.00000000}.{00000000-1111-2222-3333-444444444444}";
+    let service_up = !engine.devices(Flow::Output).is_empty();
+    if service_up {
+        assert!(engine.is_erased(made_up));
+    }
+    assert!(!engine.is_erased(""));
+}
+
+#[test]
 fn reads_devices_defaults_and_endpoints() {
     let (engine, _wakes) = new_engine();
     for flow in Flow::ALL {

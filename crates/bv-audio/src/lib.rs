@@ -178,6 +178,13 @@ pub trait AudioEngine {
     /// in Windows order. Devices Windows considers absent for good are not listed.
     fn devices(&self, flow: Flow) -> &[DeviceInfo];
 
+    /// Whether Windows no longer knows the device `device_id` at all, in any state: it
+    /// deleted that identity (typically when it reinstalled the device's driver and gave
+    /// the device a new identifier), so the identifier can never come back (FR-066).
+    /// `false` when Windows still knows it, even as absent for good, and whenever that
+    /// cannot be told (audio service not running, any other error).
+    fn is_erased(&self, device_id: &str) -> bool;
+
     /// The default device of `flow` for `role`, if any.
     fn default_device(&self, flow: Flow, role: Role) -> Option<&str>;
 
