@@ -22,6 +22,7 @@ features = [
     "Wissel met één klik van uitvoerapparaat: voor media, voor gesprekken of voor allebei",
     "Volume van elke app die geluid afspeelt, hoofdvolume en dempen",
     "Microfoonweergave: invoerapparaat, niveau en dempen",
+    "Live geluidsniveau op de schuifregelaars (optioneel): zie in één oogopslag welke app geluid maakt",
     "Windows 11-ontwerp: licht en donker thema, accentkleur, dezelfde animaties",
     "Werkt met het toetsenbord en met schermlezers",
     "Geef je apparaten een andere naam, volgorde of verberg ze, en kies hun pictogram uit 27 tekeningen",

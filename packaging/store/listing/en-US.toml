@@ -24,6 +24,7 @@ features = [
     "Switch the output device in one click: for media, for calls, or both",
     "Volume of each application playing sound, master volume and mute",
     "Microphone view: input device, level and mute",
+    "Live sound level on the sliders (optional): see at a glance which application is making noise",
     "Windows 11 design: light and dark themes, accent colour, the same animations",
     "Works with the keyboard and screen readers",
     "Rename, reorder and hide your devices, and choose their icon among 27 drawings",

@@ -26,6 +26,9 @@ Home Assistant.
   one is highlighted. Switch the media sound, the calls sound, or both (your choice).
 - **Volumes.** Master volume and mute, the volume of each application playing sound, and
   a microphone view (input device, level, mute) that can be turned off.
+- **Live sound level** (optional). The sliders can show the sound playing now, for the
+  output and for each application, so you see at a glance what is making noise: on the
+  whole slider, or only up to the volume you set.
 - **From the tray icon.** The icon shows the volume level; the mouse wheel over it changes
   the volume, a middle click mutes, a right click opens the Windows sound screens and the
   settings. Three choices, each shown as a picture of the result in the settings: its

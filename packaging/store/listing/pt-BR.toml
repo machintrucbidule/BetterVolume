@@ -22,6 +22,7 @@ features = [
     "Troque o dispositivo de saída com um clique: para mídia, para chamadas ou para ambos",
     "Volume de cada aplicativo que reproduz som, volume geral e mudo",
     "Visualização do microfone: dispositivo de entrada, nível e mudo",
+    "Nível de som em tempo real nos controles deslizantes (opcional): veja de relance qual aplicativo está tocando",
     "Design do Windows 11: temas claro e escuro, cor de destaque, as mesmas animações",
     "Pode ser usado com o teclado e com leitores de tela",
     "Renomeie, reordene e oculte seus dispositivos, e escolha o ícone deles entre 27 desenhos",

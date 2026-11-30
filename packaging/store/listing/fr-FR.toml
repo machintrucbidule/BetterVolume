@@ -22,6 +22,7 @@ features = [
     "Changez de périphérique de sortie en un clic : pour le multimédia, les appels, ou les deux",
     "Volume de chaque application qui joue du son, volume général et coupure du son",
     "Vue microphone : périphérique d’entrée, niveau et coupure",
+    "Niveau du son en direct sur les curseurs (en option) : voyez d’un coup d’œil quelle application fait du bruit",
     "Design Windows 11 : thèmes clair et sombre, couleur d’accentuation, les mêmes animations",
     "Utilisable au clavier et avec un lecteur d’écran",
     "Renommez, réordonnez et masquez vos périphériques, et choisissez leur icône parmi 27 dessins",

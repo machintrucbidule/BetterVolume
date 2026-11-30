@@ -22,6 +22,7 @@ features = [
     "Zmiana urządzenia wyjściowego jednym kliknięciem: dla multimediów, połączeń lub obu",
     "Głośność każdej aplikacji odtwarzającej dźwięk, głośność główna i wyciszenie",
     "Widok mikrofonu: urządzenie wejściowe, poziom i wyciszenie",
+    "Poziom dźwięku na żywo na suwakach (opcjonalnie): od razu widać, która aplikacja gra",
     "Wygląd Windows 11: jasny i ciemny motyw, kolor akcentu, te same animacje",
     "Obsługa klawiatury i czytników zawartości ekranu",
     "Zmiana nazw, kolejności i widoczności urządzeń oraz wybór ich ikony spośród 27 rysunków",

@@ -22,6 +22,7 @@ features = [
     "Ausgabegerät mit einem Klick wechseln: für Medien, für Anrufe oder für beides",
     "Lautstärke jeder App, die Ton wiedergibt, Gesamtlautstärke und Stummschaltung",
     "Mikrofonansicht: Eingabegerät, Pegel und Stummschaltung",
+    "Live-Tonpegel auf den Schiebereglern (optional): auf einen Blick sehen, welche App Ton wiedergibt",
     "Windows 11-Design: helles und dunkles Design, Akzentfarbe, dieselben Animationen",
     "Bedienbar mit der Tastatur und mit Sprachausgaben",
     "Geräte umbenennen, neu ordnen und ausblenden, ihr Symbol aus 27 Zeichnungen wählen",

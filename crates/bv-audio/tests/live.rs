@@ -265,7 +265,11 @@ fn application_volume_and_mute_round_trip() {
         eprintln!("the default output refuses a shared stream: nothing more to check");
         return;
     };
-    assert!(wait_for(&mut engine, &wakes, |e| e.sessions().iter().any(|s| s.app == me)));
+    // Listed once heard on this output (the application list leaves out the others).
+    assert!(wait_for(&mut engine, &wakes, |e| e
+        .sessions()
+        .iter()
+        .any(|s| s.app == me && s.heard_here)));
     let start = apps::rows(engine.sessions()).into_iter().find(|r| *r.app == me).unwrap();
     // Puts back what Windows had for this program, also when an assertion fails.
     struct RestoreApp {

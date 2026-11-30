@@ -22,6 +22,7 @@ features = [
     "Cambia de dispositivo de salida con un clic: para multimedia, para llamadas o para ambos",
     "Volumen de cada aplicación que reproduce sonido, volumen general y silencio",
     "Vista del micrófono: dispositivo de entrada, nivel y silencio",
+    "Nivel de sonido en directo en los controles deslizantes (opcional): vea de un vistazo qué aplicación suena",
     "Diseño de Windows 11: temas claro y oscuro, color de énfasis, las mismas animaciones",
     "Se puede usar con el teclado y con lectores de pantalla",
     "Cambia el nombre, el orden y la visibilidad de tus dispositivos, y elige su icono entre 27 dibujos",

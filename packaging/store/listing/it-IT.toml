@@ -22,6 +22,7 @@ features = [
     "Cambia il dispositivo di output con un clic: per i contenuti multimediali, per le chiamate o per entrambi",
     "Volume di ogni app che riproduce audio, volume generale e disattivazione audio",
     "Vista del microfono: dispositivo di input, livello e disattivazione",
+    "Livello audio in tempo reale sui dispositivi di scorrimento (facoltativo): vedi a colpo d'occhio quale app sta suonando",
     "Design di Windows 11: temi chiaro e scuro, colore principale, le stesse animazioni",
     "Utilizzabile con la tastiera e con le utilità per la lettura dello schermo",
     "Rinomina, riordina e nascondi i dispositivi, e scegli la loro icona tra 27 disegni",
