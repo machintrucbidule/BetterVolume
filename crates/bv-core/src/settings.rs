@@ -102,6 +102,18 @@ pub enum TrayIconSize {
     Large,
 }
 
+/// What the sliders of the flyout show of the sound playing now (FR-054, FR-055).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LiveLevels {
+    /// Nothing (the default).
+    #[default]
+    Off,
+    /// On the whole slider: the sound sent, before the slider (it may pass the thumb).
+    WholeSlider,
+    /// Up to the volume set: the same level, scaled to the part before the thumb.
+    UpToVolume,
+}
+
 /// How tall the flyout is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FlyoutHeight {
@@ -132,9 +144,8 @@ pub struct General {
     pub switch_notification: bool,
     /// FR-081: the volume bubble of the wheel and middle click.
     pub volume_bubble: bool,
-    /// FR-055: the sliders of the flyout show the live sound level (FR-054). Off by
-    /// default.
-    pub live_levels: bool,
+    /// FR-055: what the sliders of the flyout show of the live sound level (FR-054).
+    pub live_levels: LiveLevels,
     /// FR-078.
     pub tray_icon_style: TrayIconStyle,
     /// FR-083.
@@ -165,7 +176,7 @@ impl Default for General {
             microphone_enabled: true,
             switch_notification: true,
             volume_bubble: true,
-            live_levels: false,
+            live_levels: LiveLevels::Off,
             tray_icon_style: TrayIconStyle::default(),
             tray_icon_size: TrayIconSize::default(),
             tray_icon_look: TrayIconLook::default(),
@@ -441,7 +452,7 @@ mod tests {
         assert!(general.microphone_enabled);
         assert!(general.switch_notification);
         assert!(general.volume_bubble);
-        assert!(!general.live_levels, "FR-055: off by default");
+        assert_eq!(general.live_levels, LiveLevels::Off, "FR-055: off by default");
         assert_eq!(general.tray_icon_style, TrayIconStyle::SameAsWindows);
         assert_eq!(general.tray_icon_size, TrayIconSize::SameAsWindows);
         assert_eq!(general.tray_icon_look, TrayIconLook::Windows);

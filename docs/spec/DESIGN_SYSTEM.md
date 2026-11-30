@@ -207,14 +207,16 @@ colour after. Thumb 20: solid thumb colour, 1-DIP outline; inner accent disc 12 
 everywhere. Travel: the thumb centre moves from 10 to width - 10.
 
 Live sound level (FR-054, `controls/flyout/level.rs`): inside the 4-DIP track, from its
-left end, over the accent part and the track colour alike, drawn before the thumb (which
-covers it). Colour `slider_level`: the other shade of the accent, the accent itself in
-dark mode (darker than the Light 2 fill), Light 2 in light mode (lighter than the Dark 1
-fill), the hyperlink system colour in high contrast. Length: the Windows peak on a decibel
-scale, 48 dB below full scale (empty) to full scale (the whole track). Mark of the highest
-level: 2 DIP wide, track height, same colour. Muted row: level and mark at 40 % opacity
-(high contrast: the disabled system colour, opaque).
-Disabled row: none. Motion (`motion.rs`): read every 16 ms while shown; rises at once,
+left end, drawn before the thumb (which covers it); full scale spans the whole track, over
+the accent part and the track colour alike (`LevelReach::Track`, "Whole slider"), or the
+part up to the thumb centre (`LevelReach::Value`, "Up to the set volume", FR-055; at a
+value of 0 that part lies under the thumb, so nothing shows). Colour `slider_level`: the
+other shade of the accent, the accent itself in dark mode (darker than the Light 2 fill),
+Light 2 in light mode (lighter than the Dark 1 fill), the hyperlink system colour in high
+contrast. Length: the Windows peak on a decibel scale, 48 dB below full scale (empty) to
+full scale (the whole track, or the part up to the thumb). Mark of the highest level: 2
+DIP wide, track height, same colour. Muted row: level and mark at 40 % opacity (high
+contrast: the disabled system colour, opaque). Disabled row: none. Motion (`motion.rs`): read every 16 ms while shown; rises at once,
 falls 1.6 track widths per second; the mark holds 1 s, then falls 0.9 track widths per
 second. A frame where only levels moved repaints the slider rectangles alone (background
 and sliders, `FlyoutView::paint_levels`), which gives the same pixels as a whole frame.

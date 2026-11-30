@@ -14,8 +14,8 @@ use bv_audio::{AudioEngine, Flow};
 use bv_core::devices;
 use bv_core::i18n::{Language, Msg};
 use bv_core::settings::{
-    FlyoutHeight, SwitchScope, TrayIconLook, TrayIconSize, TrayIconStyle, WHEEL_STEP_MAX,
-    WHEEL_STEP_MIN,
+    FlyoutHeight, LiveLevels, SwitchScope, TrayIconLook, TrayIconSize, TrayIconStyle,
+    WHEEL_STEP_MAX, WHEEL_STEP_MIN,
 };
 use bv_ui_kit::controls::device_icon::DeviceIcon;
 use bv_ui_kit::controls::settings::{
@@ -140,6 +140,13 @@ const TRAY_LOOKS: [(TrayIconLook, Msg); 2] = [
 const FLYOUT_HEIGHTS: [(FlyoutHeight, Msg); 2] = [
     (FlyoutHeight::Full, Msg::SettingsFlyoutHeightFull),
     (FlyoutHeight::Content, Msg::SettingsFlyoutHeightContent),
+];
+
+/// The choices of the live sound level (FR-055), in the order shown.
+const LIVE_LEVELS: [(LiveLevels, Msg); 3] = [
+    (LiveLevels::Off, Msg::SettingsOff),
+    (LiveLevels::WholeSlider, Msg::SettingsLiveLevelsWhole),
+    (LiveLevels::UpToVolume, Msg::SettingsLiveLevelsVolume),
 ];
 
 /// What the caller must do after a settings action, beyond showing the new state.
@@ -437,6 +444,10 @@ impl<E: AudioEngine> App<E> {
             options: FLYOUT_HEIGHTS.iter().map(|(_, m)| text(*m)).collect(),
             selected: FLYOUT_HEIGHTS.iter().position(|(h, _)| *h == g.flyout_height).unwrap_or(0),
         };
+        let levels = CardControl::Choice {
+            options: LIVE_LEVELS.iter().map(|(_, m)| text(*m)).collect(),
+            selected: LIVE_LEVELS.iter().position(|(l, _)| *l == g.live_levels).unwrap_or(0),
+        };
         let header = |msg| Block::Header(text(msg));
         let mut blocks = vec![
             header(Msg::SettingsGroupStartup),
@@ -513,7 +524,7 @@ impl<E: AudioEngine> App<E> {
                 Icon::Equalizer,
                 Msg::SettingsLiveLevels,
                 Some(Msg::SettingsLiveLevelsHelp),
-                self.toggle(g.live_levels),
+                levels,
             ),
             self.card(
                 Setting::SwitchNotification,
@@ -659,7 +670,6 @@ impl<E: AudioEngine> App<E> {
                 }
                 Some(Setting::SwitchNotification) => self.general_mut().switch_notification = on,
                 Some(Setting::VolumeBubble) => self.general_mut().volume_bubble = on,
-                Some(Setting::LiveLevels) => self.general_mut().live_levels = on,
                 Some(Setting::HideIcon) => return self.set_volume_icon_hidden(on),
                 _ => {}
             },
@@ -709,6 +719,11 @@ impl<E: AudioEngine> App<E> {
                 Some(Setting::FlyoutHeight) => {
                     if let Some((height, _)) = FLYOUT_HEIGHTS.get(index) {
                         self.general_mut().flyout_height = *height;
+                    }
+                }
+                Some(Setting::LiveLevels) => {
+                    if let Some((levels, _)) = LIVE_LEVELS.get(index) {
+                        self.general_mut().live_levels = *levels;
                     }
                 }
                 _ => {}
@@ -1061,13 +1076,26 @@ mod tests {
         assert_eq!(app.flyout_content().height, bv_ui_kit::controls::flyout::PanelHeight::Full);
         app.settings_action(SettingsAction::Choose(Setting::FlyoutHeight.key(), 1));
         assert_eq!(app.settings().general.flyout_height, FlyoutHeight::Content);
-        // The live sound level (FR-055): off by default, on at once in the flyout.
-        assert!(!app.flyout_content().levels);
-        app.settings_action(SettingsAction::Toggle(Setting::LiveLevels.key(), true));
-        assert!(app.settings().general.live_levels);
-        assert!(app.flyout_content().levels);
-        app.settings_action(SettingsAction::Toggle(Setting::LiveLevels.key(), false));
-        assert!(!app.flyout_content().levels);
+        // The live sound level (FR-055): off by default, a choice of three applied at once
+        // to the flyout.
+        use bv_ui_kit::controls::flyout::LevelReach;
+        let content = app.settings_content();
+        let CardControl::Choice { options, selected } =
+            &card(&content, Setting::LiveLevels).control
+        else {
+            panic!("the live level is a choice");
+        };
+        assert_eq!(options, &["Off", "Whole slider", "Up to the set volume"]);
+        assert_eq!(*selected, 0);
+        assert_eq!(app.flyout_content().levels, None);
+        app.settings_action(SettingsAction::Choose(Setting::LiveLevels.key(), 1));
+        assert_eq!(app.settings().general.live_levels, LiveLevels::WholeSlider);
+        assert_eq!(app.flyout_content().levels, Some(LevelReach::Track));
+        app.settings_action(SettingsAction::Choose(Setting::LiveLevels.key(), 2));
+        assert_eq!(app.settings().general.live_levels, LiveLevels::UpToVolume);
+        assert_eq!(app.flyout_content().levels, Some(LevelReach::Value));
+        app.settings_action(SettingsAction::Choose(Setting::LiveLevels.key(), 0));
+        assert_eq!(app.flyout_content().levels, None);
         // Out-of-range choices change nothing.
         app.settings_action(SettingsAction::Choose(Setting::Wheel.key(), 10));
         app.settings_action(SettingsAction::Choose(Setting::Scope.key(), 3));

@@ -12,11 +12,11 @@ use bv_core::apps;
 use bv_core::audio::{Bus, FormFactor};
 use bv_core::devices;
 use bv_core::i18n::Msg;
-use bv_core::settings::FlyoutHeight;
+use bv_core::settings::{FlyoutHeight, LiveLevels};
 use bv_ui_kit::controls::device_icon::DeviceIcon;
 use bv_ui_kit::controls::flyout::{
     AppsSection, DeviceTile, Devices, FlyoutAction, FlyoutContent, FlyoutTab, Footer, ItemKey,
-    PanelHeight, SliderTarget, Tabs, VolumeControl, VolumeIcon,
+    LevelReach, PanelHeight, SliderTarget, Tabs, VolumeControl, VolumeIcon,
 };
 
 use super::{applied, volume_level, App};
@@ -196,7 +196,11 @@ impl<E: AudioEngine> App<E> {
                 FlyoutHeight::Full => PanelHeight::Full,
                 FlyoutHeight::Content => PanelHeight::Content,
             },
-            levels: self.settings.general.live_levels,
+            levels: match self.settings.general.live_levels {
+                LiveLevels::Off => None,
+                LiveLevels::WholeSlider => Some(LevelReach::Track),
+                LiveLevels::UpToVolume => Some(LevelReach::Value),
+            },
         }
     }
 
@@ -204,7 +208,7 @@ impl<E: AudioEngine> App<E> {
     /// engine now: the current device of the view, and on the output view each
     /// application, before its own volume. Nothing when the option is off (FR-055).
     pub fn flyout_levels(&mut self) -> Vec<(SliderTarget, f32)> {
-        if !self.flyout.open || !self.settings.general.live_levels {
+        if !self.flyout.open || self.settings.general.live_levels == LiveLevels::Off {
             return Vec::new();
         }
         let peaks = self.engine.peaks(self.flow());
@@ -458,11 +462,11 @@ mod tests {
         let mut app = app(engine);
         app.flyout_opening();
         // FR-055: off by default, nothing is read.
-        assert!(!app.flyout_content().levels);
+        assert_eq!(app.flyout_content().levels, None);
         assert!(app.flyout_levels().is_empty());
 
-        app.settings.general.live_levels = true;
-        assert!(app.flyout_content().levels);
+        app.settings.general.live_levels = LiveLevels::UpToVolume;
+        assert_eq!(app.flyout_content().levels, Some(LevelReach::Value));
         let levels = app.flyout_levels();
         let target = |app: &AppKey| SliderTarget::App(app_key(app));
         assert!(levels.contains(&(SliderTarget::Main, 0.5)), "the output: {levels:?}");

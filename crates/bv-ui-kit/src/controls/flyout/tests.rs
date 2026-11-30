@@ -76,7 +76,7 @@ fn content(tiles: usize, apps: usize, expanded: bool) -> FlyoutContent {
         wheel_step: 2,
         // Most tests check the panel fitting its content; the full height has its own.
         height: PanelHeight::Content,
-        levels: false,
+        levels: None,
     }
 }
 
@@ -576,7 +576,7 @@ fn the_update_line_grows_with_large_text_and_lines_up_with_the_gear() {
 // ----- Live levels (FR-054) -----
 
 fn with_levels() -> FlyoutContent {
-    FlyoutContent { levels: true, ..content(2, 2, true) }
+    FlyoutContent { levels: Some(LevelReach::Track), ..content(2, 2, true) }
 }
 
 fn app(i: u64) -> SliderTarget {
@@ -635,12 +635,17 @@ fn levels_of_hidden_rows_and_of_the_other_view_start_afresh() {
     let mut v = view(with_levels());
     v.set_levels(&[(SliderTarget::Main, 0.5), (app(0), 0.5)], now);
     // The list collapses: its rows have no level any more.
-    v.set_content(FlyoutContent { levels: true, ..content(2, 2, false) }, &Fixed, 1.0, 2000.0);
+    v.set_content(
+        FlyoutContent { levels: Some(LevelReach::Track), ..content(2, 2, false) },
+        &Fixed,
+        1.0,
+        2000.0,
+    );
     v.set_levels(&[(SliderTarget::Main, 0.5), (app(0), 0.5)], now);
     assert_eq!(v.meter(app(0)), None);
     assert!(v.meter(SliderTarget::Main).is_some());
     // The microphone view: its main row is another device.
-    let mut input = FlyoutContent { levels: true, ..content(2, 2, false) };
+    let mut input = FlyoutContent { levels: Some(LevelReach::Track), ..content(2, 2, false) };
     if let Some(tabs) = input.tabs.as_mut() {
         tabs.selected = FlyoutTab::Input;
     }
@@ -716,6 +721,19 @@ fn the_level_lies_in_the_track_over_the_blue_and_the_grey_alike() {
     let over_grey = track_pixel(&v, &faded, 0.8);
     assert!(!close(over_grey, level) && !close(over_grey, grey), "{over_grey:?}");
 
+    // Up to the volume set: full scale reaches the thumb and no further.
+    let mut v = view(FlyoutContent { levels: Some(LevelReach::Value), ..content(2, 2, true) });
+    v.set_levels(&[(SliderTarget::Main, 1.0)], now);
+    let (limited, _) = rendered(&v);
+    assert!(close(track_pixel(&v, &limited, 0.25), level), "over the blue part");
+    assert!(close(track_pixel(&v, &limited, 0.8), grey), "not past the thumb");
+    // Half the scale (in decibels): half of the blue part.
+    let mut v = view(FlyoutContent { levels: Some(LevelReach::Value), ..content(2, 2, true) });
+    v.set_levels(&[(SliderTarget::Main, 10f32.powf(-1.2))], now);
+    let (half, _) = rendered(&v);
+    assert!(close(track_pixel(&v, &half, 0.1), level));
+    assert!(close(track_pixel(&v, &half, 0.3), blue), "the blue of the value after the level");
+
     // A disabled row (no device) shows no level.
     let mut disabled = with_levels();
     disabled.main.enabled = false;
@@ -740,6 +758,8 @@ enum Around {
     Ends,
     /// High contrast: system colours, a muted row in the disabled colour.
     HighContrast,
+    /// The level reaches the thumb only.
+    UpToValue,
 }
 
 #[test]
@@ -761,6 +781,8 @@ fn a_level_frame_gives_the_pixels_of_a_whole_frame() {
         (light, Around::Scrolled),
         (dark, Around::Ends),
         (dark, Around::HighContrast),
+        (light, Around::UpToValue),
+        (dark, Around::UpToValue),
     ];
     for (mode, around) in cases {
         let high_contrast = (around == Around::HighContrast).then_some(HighContrastColors {
@@ -781,7 +803,8 @@ fn a_level_frame_gives_the_pixels_of_a_whole_frame() {
         let theme = Theme::shell(&inputs);
         let now = Instant::now();
         let rows = if around == Around::Scrolled { 6 } else { 2 };
-        let mut c = FlyoutContent { levels: true, ..content(2, rows, true) };
+        let reach = if around == Around::UpToValue { LevelReach::Value } else { LevelReach::Track };
+        let mut c = FlyoutContent { levels: Some(reach), ..content(2, rows, true) };
         if let Some(apps) = c.apps.as_mut() {
             apps.rows[1].muted = true;
             if around == Around::Ends {

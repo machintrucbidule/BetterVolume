@@ -535,7 +535,7 @@ fn flyout_content(tab: flyout::FlyoutTab, expanded: bool, tiles: usize) -> flyou
         update: None,
         wheel_step: 2,
         height: flyout::PanelHeight::Full,
-        levels: false,
+        levels: None,
     }
 }
 
@@ -551,6 +551,7 @@ fn flyouts(gfx: &Graphics, out: &Path) {
         ("clavier", FlyoutTab::Output, true, 2, true),
         ("mise-a-jour", FlyoutTab::Output, true, 4, false),
         ("niveaux", FlyoutTab::Output, true, 3, false),
+        ("niveaux-volume", FlyoutTab::Output, true, 3, false),
     ];
     for (mode, mode_name, backdrop) in [
         (ThemeMode::Dark, "dark", Color::rgb(0x1C1C1C)),
@@ -561,10 +562,14 @@ fn flyouts(gfx: &Graphics, out: &Path) {
             for (scale, text_scale) in [(1.0f32, 1.0f32), (1.5, 1.0), (1.0, 1.5)] {
                 let measure = GraphicsMeasure { graphics: gfx, text_scale };
                 let mut content = flyout_content(tab, expanded, tiles);
-                if name == "niveaux" {
+                if name.starts_with("niveaux") {
                     // FR-054: the browser plays loud with its slider low; the music player
                     // plays muted.
-                    content.levels = true;
+                    content.levels = Some(if name == "niveaux" {
+                        flyout::LevelReach::Track
+                    } else {
+                        flyout::LevelReach::Value
+                    });
                     if let Some(apps) = content.apps.as_mut() {
                         apps.rows[1].volume = 30;
                     }
@@ -586,7 +591,7 @@ fn flyouts(gfx: &Graphics, out: &Path) {
                     view.key(FlyoutKey::Tab { back: false });
                     view.key(FlyoutKey::Tab { back: false });
                 }
-                if name == "niveaux" {
+                if name.starts_with("niveaux") {
                     live_levels(&mut view);
                 }
                 let size = view.size();

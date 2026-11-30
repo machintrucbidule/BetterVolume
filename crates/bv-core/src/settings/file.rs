@@ -9,8 +9,8 @@
 //! [`Loaded::warnings`] (English, no value quoted: the log carries no personal data).
 
 use super::{
-    classify_version, FlyoutHeight, General, HomeAssistant, Settings, SwitchScope, TrayIconLook,
-    TrayIconSize, TrayIconStyle, VersionStatus, WindowPlacement,
+    classify_version, FlyoutHeight, General, HomeAssistant, LiveLevels, Settings, SwitchScope,
+    TrayIconLook, TrayIconSize, TrayIconStyle, VersionStatus, WindowPlacement,
 };
 use crate::apps::{AppKey, AppList, KnownApp};
 use crate::devices::KnownDevice;
@@ -105,6 +105,12 @@ const TRAY_LOOKS: [(TrayIconLook, &str); 2] =
 const FLYOUT_HEIGHTS: [(FlyoutHeight, &str); 2] =
     [(FlyoutHeight::Full, "full"), (FlyoutHeight::Content, "content")];
 
+const LIVE_LEVELS: [(LiveLevels, &str); 3] = [
+    (LiveLevels::Off, "off"),
+    (LiveLevels::WholeSlider, "whole_slider"),
+    (LiveLevels::UpToVolume, "up_to_volume"),
+];
+
 /// The automatic language, as written in the file.
 const AUTOMATIC: &str = "auto";
 
@@ -129,7 +135,8 @@ pub fn write(settings: &Settings) -> String {
     line(&mut out, "microphone_enabled", &Value::Bool(g.microphone_enabled));
     line(&mut out, "switch_notification", &Value::Bool(g.switch_notification));
     line(&mut out, "volume_bubble", &Value::Bool(g.volume_bubble));
-    line(&mut out, "live_levels", &Value::Bool(g.live_levels));
+    let levels = LIVE_LEVELS.iter().find(|(l, _)| *l == g.live_levels).map_or("", |(_, n)| n);
+    line(&mut out, "live_levels", &Value::Text(levels.into()));
     let style = TRAY_STYLES.iter().find(|(s, _)| *s == g.tray_icon_style).map_or("", |(_, n)| n);
     line(&mut out, "tray_icon_style", &Value::Text(style.into()));
     let size = TRAY_SIZES.iter().find(|(s, _)| *s == g.tray_icon_size).map_or("", |(_, n)| n);
@@ -359,7 +366,14 @@ fn general(g: &mut General, entry: &Entry) -> Result<(), String> {
         "microphone_enabled" => g.microphone_enabled = boolean(v)?,
         "switch_notification" => g.switch_notification = boolean(v)?,
         "volume_bubble" => g.volume_bubble = boolean(v)?,
-        "live_levels" => g.live_levels = boolean(v)?,
+        "live_levels" => {
+            g.live_levels = match v {
+                // Written as a switch by a development build before the choice of three.
+                Value::Bool(true) => LiveLevels::WholeSlider,
+                Value::Bool(false) => LiveLevels::Off,
+                other => named(other, &LIVE_LEVELS)?,
+            }
+        }
         "tray_icon_style" => g.tray_icon_style = named(v, &TRAY_STYLES)?,
         "tray_icon_size" => g.tray_icon_size = named(v, &TRAY_SIZES)?,
         "tray_icon_look" => g.tray_icon_look = named(v, &TRAY_LOOKS)?,
@@ -709,7 +723,7 @@ mod tests {
         settings.general.microphone_enabled = false;
         settings.general.switch_notification = false;
         settings.general.volume_bubble = false;
-        settings.general.live_levels = true;
+        settings.general.live_levels = LiveLevels::UpToVolume;
         settings.general.tray_icon_style = TrayIconStyle::WithDeviceBadge;
         settings.general.tray_icon_size = TrayIconSize::Large;
         settings.general.tray_icon_look = TrayIconLook::Colourful;
@@ -909,6 +923,26 @@ first_run_done = true
     }
 
     #[test]
+    fn the_live_level_is_read_by_name_and_from_the_former_switch() {
+        // FR-055: a choice of three; a development build wrote a switch.
+        for (text, expected) in [
+            ("\"off\"", LiveLevels::Off),
+            ("\"whole_slider\"", LiveLevels::WholeSlider),
+            ("\"up_to_volume\"", LiveLevels::UpToVolume),
+            ("true", LiveLevels::WholeSlider),
+            ("false", LiveLevels::Off),
+        ] {
+            let loaded =
+                read(&format!("version = 1\n[general]\nlive_levels = {text}\n")).expect("readable");
+            assert_eq!(loaded.settings.general.live_levels, expected, "{text}");
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        }
+        let loaded = read("version = 1\n[general]\nlive_levels = \"loud\"\n").expect("readable");
+        assert_eq!(loaded.settings.general.live_levels, LiveLevels::Off);
+        assert!(!loaded.warnings.is_empty(), "an unknown choice is reported");
+    }
+
+    #[test]
     fn a_file_from_before_the_volume_bubble_keeps_it_on() {
         // Older files have no `volume_bubble` key (FR-081).
         let text = "version = 1
@@ -918,7 +952,7 @@ switch_notification = false
         let loaded = read(text).expect("readable");
         assert!(!loaded.settings.general.switch_notification);
         assert!(loaded.settings.general.volume_bubble);
-        assert!(!loaded.settings.general.live_levels, "older files: the live level stays off");
+        assert_eq!(loaded.settings.general.live_levels, LiveLevels::Off, "older files: off");
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
     }
 

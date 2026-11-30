@@ -2,7 +2,7 @@
 //! button, slider, value), footer, focus indicator, scroll indicator.
 
 use super::content::UpdateLine;
-use super::content::{FlyoutContent, FlyoutTab, VolumeControl, VolumeIcon};
+use super::content::{FlyoutContent, FlyoutTab, LevelReach, VolumeControl, VolumeIcon};
 use super::layout::{tab_style, tile_style, value_rect, Block, Layout, NodeKey};
 use super::{thumb_x, FlyoutView};
 use crate::backend::{Canvas, TextAlign};
@@ -378,11 +378,12 @@ fn paint_row_slider(
         Some(drag) if live && drag.target == target => drag.value,
         _ => row.volume,
     };
-    let level = view.meter(target).filter(|_| live && row.enabled).map(|(shown, peak)| Level {
-        shown,
-        peak,
-        muted: row.muted,
-    });
+    let reach = view.content.levels;
+    let level = view
+        .meter(target)
+        .filter(|_| live && row.enabled)
+        .zip(reach)
+        .map(|((shown, peak), reach)| Level { shown, peak, muted: row.muted, reach });
     paint_slider(canvas, rect, value, level, s, theme);
     Some((rect, value))
 }
@@ -479,6 +480,8 @@ struct Level {
     peak: f32,
     /// The row is muted: the level is drawn faded.
     muted: bool,
+    /// How much of the track full scale spans.
+    reach: LevelReach,
 }
 
 /// The Windows 11 slider: a 4-DIP track filled with the accent up to the thumb, a
@@ -527,7 +530,12 @@ fn paint_slider(
             (true, true) => theme.controls.accent_disabled,
             (true, false) => base.with_alpha(base.a * slider::LEVEL_MUTED_OPACITY),
         };
-        let length = level.shown.clamp(0.0, 1.0) * track.width;
+        // Full scale reaches the end of the track, or the thumb (FR-055).
+        let span = match level.reach {
+            LevelReach::Track => track.width,
+            LevelReach::Value => (x - track.x).max(0.0),
+        };
+        let length = level.shown.clamp(0.0, 1.0) * span;
         if length > 0.0 {
             canvas.fill_rounded(
                 Rect::new(track.x, track.y, length, track.height),
@@ -535,10 +543,10 @@ fn paint_slider(
                 color,
             );
         }
-        if level.peak > 0.0 {
+        if level.peak > 0.0 && span > 0.0 {
             let mark = slider::PEAK_MARK;
-            let at = track.x + level.peak.clamp(0.0, 1.0) * track.width - mark / 2.0;
-            let at = at.clamp(track.x, track.right() - mark);
+            let at = track.x + level.peak.clamp(0.0, 1.0) * span - mark / 2.0;
+            let at = at.min(track.x + span - mark).max(track.x);
             canvas.fill_rect(Rect::new(at, track.y, mark, track.height), color);
         }
     }

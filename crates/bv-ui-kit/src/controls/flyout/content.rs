@@ -189,8 +189,18 @@ pub struct FlyoutContent {
     /// How tall the panel is.
     pub height: PanelHeight,
     /// The sliders show the live sound level (FR-054), given by
-    /// [`FlyoutView::set_levels`](super::FlyoutView::set_levels).
-    pub levels: bool,
+    /// [`FlyoutView::set_levels`](super::FlyoutView::set_levels), over this much of the
+    /// track; `None`: no level.
+    pub levels: Option<LevelReach>,
+}
+
+/// How much of a slider track the live sound level spans at full scale (FR-054).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LevelReach {
+    /// The whole track: the level may pass the thumb.
+    Track,
+    /// Up to the thumb: the level stays in the part filled by the value.
+    Value,
 }
 
 /// How tall the flyout is.

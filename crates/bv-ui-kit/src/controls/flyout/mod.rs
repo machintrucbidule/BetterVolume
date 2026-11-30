@@ -19,7 +19,7 @@ use std::time::Instant;
 
 pub use content::{
     AppsSection, DeviceTile, Devices, FlyoutAction, FlyoutContent, FlyoutTab, Footer, ItemKey,
-    PanelHeight, SliderTarget, Tabs, UpdateLine, VolumeControl, VolumeIcon,
+    LevelReach, PanelHeight, SliderTarget, Tabs, UpdateLine, VolumeControl, VolumeIcon,
 };
 pub use layout::{tile_rows, TextMeasure};
 
@@ -239,7 +239,7 @@ impl FlyoutView {
         let old = std::mem::replace(&mut self.content, content);
         // The other view: its main row is another device, whose level starts afresh.
         let tab = |c: &FlyoutContent| c.tabs.as_ref().map(|t| t.selected);
-        if tab(&old) != tab(&self.content) || !self.content.levels {
+        if tab(&old) != tab(&self.content) || self.content.levels.is_none() {
             self.meters.clear();
         }
         let old_layout =
@@ -318,14 +318,14 @@ impl FlyoutView {
     /// Whether the sliders show the live sound level: the host then reads the levels
     /// and hands them to [`set_levels`](Self::set_levels) about once a frame.
     pub fn shows_levels(&self) -> bool {
-        self.content.levels
+        self.content.levels.is_some()
     }
 
     /// The levels read from Windows at `now`: the loudest sample of each volume row that
     /// has one (0.0 to 1.0, as Windows gives it); a row left out is silent. Returns
     /// whether the picture changed (the host then paints again).
     pub fn set_levels(&mut self, peaks: &[(SliderTarget, f32)], now: Instant) -> bool {
-        let targets: Vec<SliderTarget> = if self.content.levels {
+        let targets: Vec<SliderTarget> = if self.content.levels.is_some() {
             std::iter::once(SliderTarget::Main)
                 .chain(self.content.visible_rows().iter().map(|r| r.target))
                 .collect()
@@ -355,7 +355,7 @@ impl FlyoutView {
     /// show one, cut to the visible part of the list. A frame in which only the levels
     /// moved repaints these alone. Empty while the height changes.
     pub fn level_rects(&self) -> Vec<Rect> {
-        if !self.content.levels || self.ghost.is_some() {
+        if self.content.levels.is_none() || self.ghost.is_some() {
             return Vec::new();
         }
         let clip = self.middle_clip();
@@ -385,9 +385,7 @@ impl FlyoutView {
     /// The level drawn in the slider of `target`, if any: shares of the track for the
     /// level and for the mark of the highest level.
     fn meter(&self, target: SliderTarget) -> Option<(f32, f32)> {
-        if !self.content.levels {
-            return None;
-        }
+        self.content.levels?;
         let (_, meter) = self.meters.iter().find(|(t, _)| *t == target)?;
         (!meter.silent()).then_some((meter.shown, meter.peak))
     }

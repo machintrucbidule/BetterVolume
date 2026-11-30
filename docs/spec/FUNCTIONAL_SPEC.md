@@ -116,11 +116,15 @@ Wording: **must** = required for v1.
 - **FR-052** Moving the slider while muted unmutes (Windows behaviour).
 - **FR-053** When the current device changes, the row immediately shows the new device's
   volume and mute state.
-- **FR-054** Live sound level (when FR-055 is on): the slider of every volume row (the
+- **FR-054** Live sound level (when FR-055 is not off): the slider of every volume row (the
   master volume, the microphone level and each application of FR-062) shows, inside its
-  track, the sound playing now, in a second shade of the accent colour over the filled and
-  the empty part alike, the thumb drawn over it. Each application shows the sound it sends,
-  *before* its own slider and mute (an application set to 10 or muted still shows its whole
+  track, the sound playing now, in a second shade of the accent colour, the thumb drawn
+  over it. "Whole slider": full scale reaches the end of the track, over the filled and
+  the empty part alike (the level may pass the thumb). "Up to the set volume": the same
+  level scaled to the part before the thumb (full scale reaches the thumb, half the scale
+  half of that part), so it never passes the volume set (a slider at 0 shows no level).
+  The level read is, for each application, the sound it sends *before* its own slider and
+  mute (with "Whole slider", an application set to 10 or muted still shows its whole
   level); the master volume shows what goes to the output (every application after its own
   slider), before the master volume; the microphone shows a level only while another
   application records from it: BetterVolume never opens the microphone itself (no
@@ -220,8 +224,8 @@ and notifications" (FR-082, FR-055, FR-077).
 - **FR-081** Volume bubble of the wheel and middle click (FR-017): on/off (default on).
 - **FR-082** Flyout height: "Fits the content" (default) or "Whole screen height" (FR-023).
   A choice already saved is kept.
-- **FR-055** Live sound level (FR-054): on/off (default off), applied at once to an open
-  panel.
+- **FR-055** Live sound level (FR-054), a choice of three: "Off" (default), "Whole slider",
+  "Up to the set volume"; applied at once to an open panel.
 - **FR-083** Tray icon size: "Normal" (default, the size of the Windows icon) or "Large",
   for every picture (FR-011) and look (FR-084), applied at once. The Windows volume
   glyph already spans the whole width of the square Windows gives a notification-area
