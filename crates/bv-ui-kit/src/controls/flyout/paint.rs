@@ -349,17 +349,76 @@ fn paint_volume(
         subtle(canvas, rect, volume_row::BUTTON_RADIUS, s, theme);
         paint_volume_icon(canvas, row, rect, subtle_text(s, theme, theme.text_primary), theme);
     }
-    if let Some(node) = layout.node(NodeKey::Slider(target)) {
-        let rect = at(node.rect);
-        let s = if live { state(view, NodeKey::Slider(target)) } else { still };
-        let value = match view.drag {
-            Some(drag) if live && drag.target == target => drag.value,
-            _ => row.volume,
-        };
-        paint_slider(canvas, rect, value, s, theme);
+    if let Some((rect, value)) = paint_row_slider(view, row, layout, origin, live, canvas, theme) {
         let color = if row.enabled { theme.text_secondary } else { theme.text_disabled };
         let text = if row.enabled { value.to_string() } else { String::new() };
         canvas.text(&text, BODY, value_rect(rect), TextAlign::Trailing, color);
+    }
+}
+
+/// The slider of a volume row; returns its rectangle and the value it shows.
+fn paint_row_slider(
+    view: &FlyoutView,
+    row: &VolumeControl,
+    layout: &Layout,
+    origin: f32,
+    live: bool,
+    canvas: &mut Canvas<'_>,
+    theme: &Theme,
+) -> Option<(Rect, u8)> {
+    let target = row.target;
+    let node = layout.node(NodeKey::Slider(target))?;
+    let rect = Rect::new(node.rect.x, node.rect.y + origin, node.rect.width, node.rect.height);
+    let s = if live {
+        state(view, NodeKey::Slider(target))
+    } else {
+        State { enabled: row.enabled, ..State::default() }
+    };
+    let value = match view.drag {
+        Some(drag) if live && drag.target == target => drag.value,
+        _ => row.volume,
+    };
+    let level = view.meter(target).filter(|_| live && row.enabled).map(|(shown, peak)| Level {
+        shown,
+        peak,
+        muted: row.muted,
+    });
+    paint_slider(canvas, rect, value, level, s, theme);
+    Some((rect, value))
+}
+
+/// What lies in the slider rectangles (FR-054): the panel background and the sliders,
+/// nothing else (no text, no icon). Painted clipped to those rectangles, it repaints a
+/// frame in which only the live levels moved, for a fraction of a whole frame.
+pub(super) fn paint_sliders(view: &FlyoutView, canvas: &mut Canvas<'_>, theme: &Theme) {
+    let size = crate::Size::new(view.layout.width, view.shown_height);
+    super::super::paint_surface(canvas, theme, size);
+    if view.ghost.is_none() {
+        let clip = view.middle_clip();
+        let origin = view.block_origin(Block::Middle);
+        canvas.clipped(clip, |c| {
+            for row in view.content.visible_rows() {
+                paint_row_slider(view, row, &view.layout, origin, true, c, theme);
+            }
+        });
+    }
+    let origin = view.block_origin(Block::Bottom);
+    paint_row_slider(view, &view.content.main, &view.layout, origin, true, canvas, theme);
+    // The keyboard focus indicator of a slider touches its rectangle: drawn again over it,
+    // as a whole frame draws it over everything.
+    if view.focus_visible {
+        if let Some(key @ NodeKey::Slider(_)) = view.focus {
+            if let Some(rect) = view.node_rect(key) {
+                let in_middle = view.layout.node(key).is_some_and(|n| n.block == Block::Middle);
+                if in_middle {
+                    canvas.clipped(view.middle_clip(), |c| {
+                        focus_ring(c, rect, radius_of(key), theme);
+                    });
+                } else {
+                    focus_ring(canvas, rect, radius_of(key), theme);
+                }
+            }
+        }
     }
 }
 
@@ -413,9 +472,27 @@ fn paint_volume_icon(
     }
 }
 
+/// The live sound level drawn in a slider track (FR-054), in shares of the track.
+#[derive(Clone, Copy, Debug)]
+struct Level {
+    shown: f32,
+    peak: f32,
+    /// The row is muted: the level is drawn faded.
+    muted: bool,
+}
+
 /// The Windows 11 slider: a 4-DIP track filled with the accent up to the thumb, a
 /// 20-DIP thumb with an accent disc that grows under the pointer and shrinks pressed.
-fn paint_slider(canvas: &mut Canvas<'_>, rect: Rect, value: u8, s: State, theme: &Theme) {
+/// The live level, when shown, lies in the track in the other accent shade, over the
+/// filled part and the rest alike, with the mark of its highest level; the thumb covers it.
+fn paint_slider(
+    canvas: &mut Canvas<'_>,
+    rect: Rect,
+    value: u8,
+    level: Option<Level>,
+    s: State,
+    theme: &Theme,
+) {
     let cy = rect.y + rect.height / 2.0;
     let x = thumb_x(rect, value);
     let track = Rect::new(rect.x, cy - slider::TRACK / 2.0, rect.width, slider::TRACK);
@@ -441,6 +518,29 @@ fn paint_slider(canvas: &mut Canvas<'_>, rect: Rect, value: u8, s: State, theme:
     canvas.fill_rounded(track, radius, rest);
     if x > track.x {
         canvas.fill_rounded(Rect::new(track.x, track.y, x - track.x, track.height), radius, fill);
+    }
+    if let Some(level) = level {
+        let base = theme.controls.slider_level;
+        let color = match (level.muted, theme.high_contrast) {
+            (false, _) => base,
+            // High contrast draws no translucency: the disabled system colour instead.
+            (true, true) => theme.controls.accent_disabled,
+            (true, false) => base.with_alpha(base.a * slider::LEVEL_MUTED_OPACITY),
+        };
+        let length = level.shown.clamp(0.0, 1.0) * track.width;
+        if length > 0.0 {
+            canvas.fill_rounded(
+                Rect::new(track.x, track.y, length, track.height),
+                radius.min(length / 2.0),
+                color,
+            );
+        }
+        if level.peak > 0.0 {
+            let mark = slider::PEAK_MARK;
+            let at = track.x + level.peak.clamp(0.0, 1.0) * track.width - mark / 2.0;
+            let at = at.clamp(track.x, track.right() - mark);
+            canvas.fill_rect(Rect::new(at, track.y, mark, track.height), color);
+        }
     }
     let centre = Point::new(x, cy);
     canvas.fill_circle(centre, slider::THUMB / 2.0, theme.controls.slider_thumb);

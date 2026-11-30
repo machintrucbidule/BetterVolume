@@ -164,6 +164,10 @@ pub enum Event {
     Flyout(FlyoutAction),
     /// The flyout was closed (by any means): what it showed no longer needs watching.
     FlyoutClosed,
+    /// The open flyout shows the live sound levels (FR-054) and a frame is due: read them
+    /// and hand them to [`Shell::set_flyout_levels`]. Arrives about every 16 ms, only
+    /// while the flyout is open and shows them.
+    FlyoutLevels,
     /// The user asked for something in the settings window.
     Settings(SettingsAction),
     /// The settings window came to the foreground (what it shows from outside the
@@ -446,9 +450,11 @@ impl Host<'_> {
         }
         {
             let mut pending = self.pending.borrow_mut();
-            // One queued wake-up already drains every source: a burst arriving while the
-            // handler is busy (context menu open) is delivered once.
-            if !(event == Event::Wake && pending.contains(&Event::Wake)) {
+            // One queued wake-up already drains every source, and one queued level frame
+            // reads the levels of now: a burst arriving while the handler is busy (context
+            // menu open) is delivered once.
+            let coalesced = matches!(event, Event::Wake | Event::FlyoutLevels);
+            if !(coalesced && pending.contains(&event)) {
                 pending.push_back(event);
             }
         }
@@ -950,6 +956,8 @@ mod tests {
                 let host = unsafe { &*host_ptr.get() };
                 for _ in 0..5 {
                     host.dispatch(Event::Wake);
+                    // Level frames due meanwhile: one reading of the levels of now.
+                    host.dispatch(Event::FlyoutLevels);
                 }
                 host.dispatch(Event::Resumed);
                 host.dispatch(Event::Wake);
@@ -959,7 +967,10 @@ mod tests {
         host_ptr.set(&raw const host);
         host.dispatch(Event::TrayMiddle);
         drop(host);
-        assert_eq!(log.into_inner(), vec![Event::TrayMiddle, Event::Wake, Event::Resumed]);
+        assert_eq!(
+            log.into_inner(),
+            vec![Event::TrayMiddle, Event::Wake, Event::FlyoutLevels, Event::Resumed]
+        );
     }
 
     #[test]

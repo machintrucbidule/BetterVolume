@@ -520,6 +520,12 @@ fn main() -> ExitCode {
                         open_settings(shell, &mut app);
                     }
                 },
+                // FR-054: a frame of the live levels. Nothing else to do: no setting, no
+                // device, nothing for Home Assistant changed.
+                Event::FlyoutLevels => {
+                    shell.set_flyout_levels(&app.flyout_levels());
+                    return;
+                }
                 // Posted when the flyout hid: an opening handled since then wins.
                 Event::FlyoutClosed if !shell.flyout_visible() => app.flyout_closed(),
                 Event::FlyoutClosed => {}

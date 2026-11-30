@@ -106,6 +106,8 @@ pub enum Icon {
     Close,
     /// Developer tools: preview versions.
     Preview,
+    /// Two sliders with their knobs (equalizer): the live sound level option (FR-055).
+    Equalizer,
 }
 
 impl Icon {
@@ -169,6 +171,7 @@ impl Icon {
             Icon::Download => 0xE896,
             Icon::Close => 0xE711,
             Icon::Preview => 0xEC7A,
+            Icon::Equalizer => 0xE9E9,
         }
     }
 }
@@ -260,6 +263,7 @@ mod tests {
             Icon::Download,
             Icon::Close,
             Icon::Preview,
+            Icon::Equalizer,
         ];
         for icon in all {
             let code = u32::from(icon.glyph());

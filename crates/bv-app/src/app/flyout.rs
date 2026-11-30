@@ -196,7 +196,21 @@ impl<E: AudioEngine> App<E> {
                 FlyoutHeight::Full => PanelHeight::Full,
                 FlyoutHeight::Content => PanelHeight::Content,
             },
+            levels: self.settings.general.live_levels,
         }
+    }
+
+    /// The live sound levels of the rows the flyout shows (FR-054), read from the
+    /// engine now: the current device of the view, and on the output view each
+    /// application, before its own volume. Nothing when the option is off (FR-055).
+    pub fn flyout_levels(&mut self) -> Vec<(SliderTarget, f32)> {
+        if !self.flyout.open || !self.settings.general.live_levels {
+            return Vec::new();
+        }
+        let peaks = self.engine.peaks(self.flow());
+        let main = peaks.device.map(|peak| (SliderTarget::Main, peak));
+        let apps = peaks.apps.iter().map(|(app, peak)| (SliderTarget::App(app_key(app)), *peak));
+        main.into_iter().chain(apps).collect()
     }
 
     fn named_control(
@@ -432,6 +446,42 @@ mod tests {
         assert_eq!(content.main.slider_name, "Volume: Speakers");
         app.flyout_closed();
         assert!(!app.engine.watching_sessions, "closed: nothing watched");
+    }
+
+    #[test]
+    fn live_levels_follow_the_view_and_the_option() {
+        let mut engine = engine();
+        engine.device_peaks.insert("spk".into(), 0.5);
+        engine.device_peaks.insert("mic".into(), 0.25);
+        let player = AppKey::executable(r"C:\Player.exe");
+        engine.app_peaks.insert(player.clone(), 0.75);
+        let mut app = app(engine);
+        app.flyout_opening();
+        // FR-055: off by default, nothing is read.
+        assert!(!app.flyout_content().levels);
+        assert!(app.flyout_levels().is_empty());
+
+        app.settings.general.live_levels = true;
+        assert!(app.flyout_content().levels);
+        let levels = app.flyout_levels();
+        let target = |app: &AppKey| SliderTarget::App(app_key(app));
+        assert!(levels.contains(&(SliderTarget::Main, 0.5)), "the output: {levels:?}");
+        assert!(levels.contains(&(target(&player), 0.75)), "each application");
+        assert!(levels.contains(&(target(&AppKey::System), 0.0)), "silent but present");
+        // The rows of the flyout carry the same keys.
+        let content = app.flyout_content();
+        let rows = &content.apps.as_ref().unwrap().rows;
+        assert!(levels
+            .iter()
+            .all(|(t, _)| *t == SliderTarget::Main || rows.iter().any(|r| r.target == *t)));
+
+        // The microphone view: its device only.
+        app.flyout_action(FlyoutAction::SelectTab(FlyoutTab::Input));
+        assert_eq!(app.flyout_levels(), [(SliderTarget::Main, 0.25)]);
+
+        // Closed: nothing is read.
+        app.flyout_closed();
+        assert!(app.flyout_levels().is_empty());
     }
 
     #[test]

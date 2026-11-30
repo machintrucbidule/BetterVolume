@@ -293,6 +293,127 @@ fn application_volume_and_mute_round_trip() {
     // `_restore` was declared after `_stream`, so it runs first, while the session exists.
 }
 
+#[test]
+fn peaks_are_read_for_the_device_and_the_applications() {
+    let (mut engine, wakes) = new_engine();
+    if !has_output(&engine) {
+        eprintln!("no output device on this machine: nothing more to check");
+        return;
+    }
+    engine.watch_sessions(true);
+    let own = AppKey::executable(&std::env::current_exe().unwrap().to_string_lossy());
+    let Some(_stream) = SilentStream::start() else {
+        eprintln!("the default output refuses a shared stream: nothing more to check");
+        return;
+    };
+    assert!(wait_for(&mut engine, &wakes, |e| e.sessions().iter().any(|s| s.app == own)));
+    let peaks = engine.peaks(Flow::Output);
+    eprintln!("output peak {:?}, {} application(s)", peaks.device, peaks.apps.len());
+    let device = peaks.device.expect("the current output has a meter");
+    assert!((0.0..=1.0).contains(&device));
+    let mine = peaks.apps.iter().find(|(app, _)| *app == own).map(|(_, p)| *p);
+    assert_eq!(mine, Some(0.0), "a silent stream meters silence");
+    assert!(peaks.apps.iter().all(|(_, p)| (0.0..=1.0).contains(p)));
+    // The microphone: a level (maybe 0, nothing records) when there is one; never
+    // application levels.
+    let input = engine.peaks(Flow::Input);
+    assert!(input.apps.is_empty());
+    assert_eq!(input.device.is_some(), engine.endpoint(Flow::Input).is_some());
+}
+
+/// A stream of this test process playing a 440 Hz tone at half scale for two seconds,
+/// with its session volume and mute set before it starts: at volume 0 or muted nothing
+/// is heard.
+struct ToneStream {
+    client: windows::Win32::Media::Audio::IAudioClient,
+    volume: windows::Win32::Media::Audio::ISimpleAudioVolume,
+}
+
+impl ToneStream {
+    fn start(volume: f32, muted: bool) -> Option<Self> {
+        use windows::Win32::Media::Audio::{
+            eConsole, eRender, IAudioClient, IAudioRenderClient, IMMDeviceEnumerator,
+            ISimpleAudioVolume, MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED,
+        };
+        use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
+        // SAFETY: COM is initialised on this thread by the engine created before; every
+        // call gets valid arguments; the buffer written is the one Windows just gave, of
+        // `frames` frames of `channels` 32-bit samples; the mix format is freed once.
+        unsafe {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+            let client: IAudioClient = device.Activate(CLSCTX_ALL, None).ok()?;
+            let format = client.GetMixFormat().ok()?;
+            let channels = usize::from((*format).nChannels);
+            let rate = (*format).nSamplesPerSec as f32;
+            let float = (*format).wBitsPerSample == 32;
+            let result =
+                client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 20_000_000, 0, format, None);
+            CoTaskMemFree(Some(format as *const _));
+            result.ok()?;
+            if !float {
+                return None; // shared streams are floating point on Windows 11
+            }
+            let session: ISimpleAudioVolume = client.GetService().ok()?;
+            session.SetMasterVolume(volume, std::ptr::null()).ok()?;
+            session.SetMute(muted, std::ptr::null()).ok()?;
+            let render: IAudioRenderClient = client.GetService().ok()?;
+            let frames = client.GetBufferSize().ok()?;
+            let data = render.GetBuffer(frames).ok()?.cast::<f32>();
+            for i in 0..frames as usize {
+                let sample = 0.5 * (std::f32::consts::TAU * 440.0 * i as f32 / rate).sin();
+                for c in 0..channels {
+                    *data.add(i * channels + c) = sample;
+                }
+            }
+            render.ReleaseBuffer(frames, 0).ok()?;
+            client.Start().ok()?;
+            Some(Self { client, volume: session })
+        }
+    }
+}
+
+impl Drop for ToneStream {
+    fn drop(&mut self) {
+        // SAFETY: the client was started by `start`; the session is ours. Windows
+        // remembers the level of this test program: give it back its defaults.
+        unsafe {
+            let _ = self.client.Stop();
+            let _ = self.volume.SetMasterVolume(1.0, std::ptr::null());
+            let _ = self.volume.SetMute(false, std::ptr::null());
+        }
+    }
+}
+
+#[test]
+#[ignore = "changes the volume Windows keeps for this test program; run with tools/audio-live.ps1"]
+fn application_peaks_are_read_before_its_volume_and_mute() {
+    // FR-054: an application's level is what it sends, before its own slider and mute.
+    // Played at volume 0, then muted: nothing is heard.
+    let (mut engine, wakes) = new_engine();
+    if !has_output(&engine) {
+        eprintln!("no output device on this machine: nothing more to check");
+        return;
+    }
+    engine.watch_sessions(true);
+    let own = AppKey::executable(&std::env::current_exe().unwrap().to_string_lossy());
+    for (volume, muted) in [(0.0, false), (0.0, true)] {
+        let Some(tone) = ToneStream::start(volume, muted) else {
+            eprintln!("the default output refuses the tone stream: nothing more to check");
+            return;
+        };
+        assert!(wait_for(&mut engine, &wakes, |e| e.sessions().iter().any(|s| s.app == own)));
+        std::thread::sleep(Duration::from_millis(300));
+        let peaks = engine.peaks(Flow::Output);
+        let mine = peaks.apps.iter().find(|(app, _)| *app == own).map(|(_, p)| *p);
+        eprintln!("volume {volume}, muted {muted}: level {mine:?}, output {:?}", peaks.device);
+        let mine = mine.expect("this program has a level");
+        assert!((mine - 0.5).abs() < 0.05, "the tone's level, whatever the slider: {mine}");
+        drop(tone);
+    }
+}
+
 /// Set in the environment of the child process started by
 /// `the_row_of_a_killed_process_disappears`.
 const CHILD_VARIABLE: &str = "BV_AUDIO_LIVE_CHILD";

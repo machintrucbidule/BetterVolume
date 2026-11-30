@@ -8,8 +8,8 @@
 use std::collections::HashMap;
 
 use crate::{
-    AppKey, AudioEngine, AudioError, Changes, DeviceInfo, Endpoint, Flow, HeardApp, Role, Stream,
-    SwitchScope,
+    AppKey, AudioEngine, AudioError, Changes, DeviceInfo, Endpoint, Flow, HeardApp, Peaks, Role,
+    Stream, SwitchScope,
 };
 
 /// The fake engine. Every field is public so tests can arrange any situation.
@@ -39,6 +39,11 @@ pub struct FakeEngine {
     /// Simulates a volume binding that failed for these flows (indexed by
     /// [`Flow::index`]): no endpoint despite a current device, until `refresh`.
     pub binding_failed: [bool; 2],
+    /// Peak level of each device, by identifier (a missing entry reads as 0.0).
+    pub device_peaks: HashMap<String, f32>,
+    /// Peak level of each application (reported only while the sessions are watched and
+    /// the application has a session; a missing entry reads as 0.0).
+    pub app_peaks: HashMap<AppKey, f32>,
     endpoints: [Option<Endpoint>; 2],
 }
 
@@ -184,6 +189,22 @@ impl AudioEngine for FakeEngine {
         }
     }
 
+    fn peaks(&mut self, flow: Flow) -> Peaks {
+        let device = self.endpoints[flow.index()]
+            .as_ref()
+            .map(|e| self.device_peaks.get(&e.device_id).copied().unwrap_or(0.0));
+        let mut apps: Vec<(AppKey, f32)> = Vec::new();
+        if flow == Flow::Output {
+            for stream in self.sessions() {
+                if !apps.iter().any(|(a, _)| *a == stream.app) {
+                    let peak = self.app_peaks.get(&stream.app).copied().unwrap_or(0.0);
+                    apps.push((stream.app.clone(), peak));
+                }
+            }
+        }
+        Peaks { device, apps }
+    }
+
     fn process_signals(&mut self) -> Changes {
         self.sync();
         std::mem::take(&mut self.pending)
@@ -253,5 +274,28 @@ mod tests {
         engine.set_app_volume(&AppKey::System, 20).unwrap();
         assert_eq!(engine.sessions()[0].volume, 0.2);
         assert!(!engine.sessions()[0].muted);
+    }
+
+    #[test]
+    fn peaks_follow_the_current_device_and_the_watched_sessions() {
+        let mut engine = FakeEngine::new().with_device(Flow::Output, device("a"));
+        assert_eq!(engine.peaks(Flow::Input), Peaks::default(), "no microphone");
+        engine.device_peaks.insert("a".into(), 0.5);
+        engine.app_peaks.insert(AppKey::System, 0.25);
+        engine.streams.push(Stream {
+            app: AppKey::System,
+            process: 0,
+            name: String::new(),
+            icon: None,
+            path: None,
+            volume: 1.0,
+            muted: false,
+            heard_here: true,
+        });
+        let peaks = engine.peaks(Flow::Output);
+        assert_eq!(peaks.device, Some(0.5));
+        assert!(peaks.apps.is_empty(), "sessions not watched");
+        engine.watch_sessions(true);
+        assert_eq!(engine.peaks(Flow::Output).apps, [(AppKey::System, 0.25)]);
     }
 }

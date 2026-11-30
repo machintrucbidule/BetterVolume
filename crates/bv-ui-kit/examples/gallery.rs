@@ -535,6 +535,7 @@ fn flyout_content(tab: flyout::FlyoutTab, expanded: bool, tiles: usize) -> flyou
         update: None,
         wheel_step: 2,
         height: flyout::PanelHeight::Full,
+        levels: false,
     }
 }
 
@@ -549,6 +550,7 @@ fn flyouts(gfx: &Graphics, out: &Path) {
         ("micro", FlyoutTab::Input, true, 3, false),
         ("clavier", FlyoutTab::Output, true, 2, true),
         ("mise-a-jour", FlyoutTab::Output, true, 4, false),
+        ("niveaux", FlyoutTab::Output, true, 3, false),
     ];
     for (mode, mode_name, backdrop) in [
         (ThemeMode::Dark, "dark", Color::rgb(0x1C1C1C)),
@@ -559,6 +561,14 @@ fn flyouts(gfx: &Graphics, out: &Path) {
             for (scale, text_scale) in [(1.0f32, 1.0f32), (1.5, 1.0), (1.0, 1.5)] {
                 let measure = GraphicsMeasure { graphics: gfx, text_scale };
                 let mut content = flyout_content(tab, expanded, tiles);
+                if name == "niveaux" {
+                    // FR-054: the browser plays loud with its slider low; the music player
+                    // plays muted.
+                    content.levels = true;
+                    if let Some(apps) = content.apps.as_mut() {
+                        apps.rows[1].volume = 30;
+                    }
+                }
                 if name == "mise-a-jour" {
                     // The update line above the footer.
                     content.update = Some(flyout::UpdateLine {
@@ -575,6 +585,9 @@ fn flyouts(gfx: &Graphics, out: &Path) {
                 if keyboard {
                     view.key(FlyoutKey::Tab { back: false });
                     view.key(FlyoutKey::Tab { back: false });
+                }
+                if name == "niveaux" {
+                    live_levels(&mut view);
                 }
                 let size = view.size();
                 let (w, h) = size.to_pixels(scale);
@@ -1010,5 +1023,24 @@ fn bubbles(gfx: &Graphics, out: &Path) {
                 write_png(&folder.join(format!("bulle-{label}-{name}-{tag}.png")), &image);
             }
         }
+    }
+}
+
+/// Live levels as they are a moment after the System sounds rang at full scale (their
+/// level falls, the mark holds), with the browser, the muted music player and the output
+/// playing (FR-054).
+fn live_levels(view: &mut bv_ui_kit::controls::flyout::FlyoutView) {
+    use bv_ui_kit::controls::flyout::{ItemKey, SliderTarget};
+    let start = std::time::Instant::now();
+    let steady = [
+        (SliderTarget::Main, 0.25),
+        (SliderTarget::App(ItemKey(11)), 0.7),
+        (SliderTarget::App(ItemKey(12)), 0.5),
+    ];
+    let mut first = steady.to_vec();
+    first.push((SliderTarget::App(ItemKey(10)), 1.0));
+    view.set_levels(&first, start);
+    for i in 1..=25 {
+        view.set_levels(&steady, start + std::time::Duration::from_millis(16 * i));
     }
 }

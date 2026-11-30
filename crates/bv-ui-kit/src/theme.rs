@@ -245,6 +245,9 @@ pub struct ControlColors {
     pub container: Color,
     /// Slider track (the part not filled by the value).
     pub slider_track: Color,
+    /// Live sound level drawn in the slider track (FR-054): the other shade of the
+    /// accent, distinct from the accent fill and from the track.
+    pub slider_level: Color,
     /// Outer disc of the slider thumb.
     pub slider_thumb: Color,
     /// Outline of the slider thumb.
@@ -370,6 +373,8 @@ impl Theme {
                     accent_disabled: Color::argb(0x28FF_FFFF),
                     container: Color::argb(0x0AFF_FFFF),
                     slider_track: Color::argb(0x8BFF_FFFF),
+                    // Darker than the light accent fill of dark mode.
+                    slider_level: accent.base,
                     slider_thumb: Color::rgb(0x454545),
                     slider_thumb_stroke: Color::argb(0x23FF_FFFF),
                     footer: Color::argb(0x2600_0000),
@@ -445,6 +450,8 @@ impl Theme {
                     accent_disabled: Color::argb(0x3700_0000),
                     container: Color::argb(0x0600_0000),
                     slider_track: Color::argb(0x7200_0000),
+                    // Lighter than the dark accent fill of light mode.
+                    slider_level: accent.light2,
                     slider_thumb: Color::rgb(0xFFFFFF),
                     slider_thumb_stroke: Color::argb(0x2900_0000),
                     footer: Color::argb(0x0900_0000),
@@ -525,6 +532,7 @@ impl Theme {
                 accent_disabled: hc.gray_text,
                 container: hc.window,
                 slider_track: hc.button_text,
+                slider_level: hc.hotlight,
                 slider_thumb: hc.button_face,
                 slider_thumb_stroke: hc.button_text,
                 footer: hc.window,

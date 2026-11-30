@@ -9,7 +9,9 @@
 //! typed signal into a channel and call the `notify` function given to [`Engine::new`]
 //! (which wakes the UI thread). The UI thread then calls
 //! [`AudioEngine::process_signals`], which drains the channel, re-reads what changed and
-//! reports it as [`Changes`]. Nothing polls.
+//! reports it as [`Changes`]. Nothing polls; the only values read on request rather than
+//! notified are the live peak levels ([`AudioEngine::peaks`]), for which Windows has no
+//! notification: the caller reads them only while it shows them.
 //!
 //! The rest of the application uses the [`AudioEngine`] trait, so its logic can be tested
 //! with the in-memory engine of the `fake` feature.
@@ -59,6 +61,21 @@ impl Endpoint {
     pub fn percent(&self) -> u8 {
         bv_core::volume::to_percent(self.volume)
     }
+}
+
+/// Live peak levels of what plays (FR-054), as Windows meters them: the loudest sample of
+/// the last audio period, 0.0 to 1.0.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Peaks {
+    /// The current device of the flow: what goes to it (an output: the mix of the
+    /// applications after their own volumes), before the device's own volume. `None`
+    /// when there is no current device or Windows gives no meter for it. A microphone
+    /// reads 0 unless an application is recording from it.
+    pub device: Option<f32>,
+    /// Each application of the watched sessions (outputs only), its loudest session,
+    /// before the application's own volume and mute. Applications without a session on
+    /// the current output are absent.
+    pub apps: Vec<(AppKey, f32)>,
 }
 
 /// What changed since the previous call (or since the engine was created).
@@ -201,6 +218,10 @@ pub trait AudioEngine {
 
     /// Mutes or unmutes every session of `app` (FR-062).
     fn set_app_mute(&mut self, app: &AppKey, muted: bool) -> Result<(), AudioError>;
+
+    /// The live peak levels of `flow` (FR-054), read from Windows now. Windows sends no
+    /// notification for them: read them at the pace they are shown, only while they are.
+    fn peaks(&mut self, flow: Flow) -> Peaks;
 
     /// Applies every notification received since the last call and reports what changed.
     /// Call it on the UI thread each time the `notify` function has fired.

@@ -281,6 +281,22 @@ impl Popup {
         }
     }
 
+    /// Paints again a frame in which only `parts` (DIPs) changed (see
+    /// [`WindowSurface::render_parts`]).
+    pub fn repaint_parts(
+        &self,
+        graphics: &Graphics,
+        text_scale: f32,
+        parts: &[bv_ui_kit::Rect],
+        paint_all: impl FnOnce(&mut Canvas<'_>),
+        paint_parts: impl Fn(&mut Canvas<'_>),
+    ) -> Result<(), GraphicsError> {
+        match self.surface.borrow_mut().as_mut() {
+            Some(s) => s.render_parts(graphics, text_scale, parts, paint_all, paint_parts),
+            None => Ok(()),
+        }
+    }
+
     /// Whether the window has a drawing surface (it keeps the last frame painted).
     pub fn has_surface(&self) -> bool {
         self.surface.borrow().is_some()

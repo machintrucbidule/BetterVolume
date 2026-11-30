@@ -129,6 +129,7 @@ pub fn write(settings: &Settings) -> String {
     line(&mut out, "microphone_enabled", &Value::Bool(g.microphone_enabled));
     line(&mut out, "switch_notification", &Value::Bool(g.switch_notification));
     line(&mut out, "volume_bubble", &Value::Bool(g.volume_bubble));
+    line(&mut out, "live_levels", &Value::Bool(g.live_levels));
     let style = TRAY_STYLES.iter().find(|(s, _)| *s == g.tray_icon_style).map_or("", |(_, n)| n);
     line(&mut out, "tray_icon_style", &Value::Text(style.into()));
     let size = TRAY_SIZES.iter().find(|(s, _)| *s == g.tray_icon_size).map_or("", |(_, n)| n);
@@ -358,6 +359,7 @@ fn general(g: &mut General, entry: &Entry) -> Result<(), String> {
         "microphone_enabled" => g.microphone_enabled = boolean(v)?,
         "switch_notification" => g.switch_notification = boolean(v)?,
         "volume_bubble" => g.volume_bubble = boolean(v)?,
+        "live_levels" => g.live_levels = boolean(v)?,
         "tray_icon_style" => g.tray_icon_style = named(v, &TRAY_STYLES)?,
         "tray_icon_size" => g.tray_icon_size = named(v, &TRAY_SIZES)?,
         "tray_icon_look" => g.tray_icon_look = named(v, &TRAY_LOOKS)?,
@@ -707,6 +709,7 @@ mod tests {
         settings.general.microphone_enabled = false;
         settings.general.switch_notification = false;
         settings.general.volume_bubble = false;
+        settings.general.live_levels = true;
         settings.general.tray_icon_style = TrayIconStyle::WithDeviceBadge;
         settings.general.tray_icon_size = TrayIconSize::Large;
         settings.general.tray_icon_look = TrayIconLook::Colourful;
@@ -915,6 +918,7 @@ switch_notification = false
         let loaded = read(text).expect("readable");
         assert!(!loaded.settings.general.switch_notification);
         assert!(loaded.settings.general.volume_bubble);
+        assert!(!loaded.settings.general.live_levels, "older files: the live level stays off");
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
     }
 

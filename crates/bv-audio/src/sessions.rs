@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use windows::core::Interface;
 use windows::Win32::Foundation::S_OK;
+use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{
     AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionEvents,
     IAudioSessionManager2, IAudioSessionNotification, IMMDevice, ISimpleAudioVolume,
@@ -25,6 +26,8 @@ struct Tracked {
     control: IAudioSessionControl2,
     volume: ISimpleAudioVolume,
     watcher: IAudioSessionEvents,
+    /// The session's peak meter (FR-054), when Windows gives one.
+    meter: Option<IAudioMeterInformation>,
     /// Wait on the session's process (FR-063); `None` for System sounds and for
     /// processes that cannot be opened.
     exit: Option<ExitWatch>,
@@ -101,6 +104,22 @@ impl SessionWatch {
     /// The sessions, in Windows order.
     pub(crate) fn streams(&self) -> Vec<Stream> {
         self.tracked.iter().map(|t| t.stream.clone()).collect()
+    }
+
+    /// The peak level of each application (its loudest session), before its own volume
+    /// and mute: Windows meters a session ahead of both (FR-054).
+    pub(crate) fn peaks(&self) -> Vec<(AppKey, f32)> {
+        let mut peaks: Vec<(AppKey, f32)> = Vec::new();
+        for tracked in &self.tracked {
+            let Some(meter) = &tracked.meter else { continue };
+            // SAFETY: plain call on a valid interface.
+            let peak = unsafe { meter.GetPeakValue() }.unwrap_or(0.0).clamp(0.0, 1.0);
+            match peaks.iter_mut().find(|(app, _)| *app == tracked.stream.app) {
+                Some((_, loudest)) => *loudest = loudest.max(peak),
+                None => peaks.push((tracked.stream.app.clone(), peak)),
+            }
+        }
+        peaks
     }
 
     /// Process identifiers of the sessions playing now.
@@ -239,12 +258,14 @@ impl SessionWatch {
         // unregisters it.
         unsafe { control.RegisterAudioSessionNotification(&watcher) }.ok()?;
         let playing = playing(&control);
+        let meter = control.cast::<IAudioMeterInformation>().ok();
         Some(Tracked {
             id,
             instance: instance.to_owned(),
             control,
             volume,
             watcher,
+            meter,
             exit,
             stream,
             playing,

@@ -85,8 +85,11 @@ a single tick already fails.
   exit (a frame-paced loop on the UI thread for a quarter of a second), hover
   tracking of the tray icon while the pointer is over it (100 ms timer), the tray icon
   retry while the taskbar is not ready (at most one minute), the MQTT keep-alive owned
-  by the MQTT thread, and the loader child of the taskbar helper with the thread that
-  waits for it (about a second, only when the Windows volume icon is hidden or restored).
+  by the MQTT thread, the loader child of the taskbar helper with the thread that
+  waits for it (about a second, only when the Windows volume icon is hidden or restored),
+  and the live sound levels (FR-054): Windows has no notification for them, so a 16 ms
+  timer of the flyout window reads them, only while the flyout is open with the option
+  on (never while it is closed, so the idle budget is untouched).
 - Lazy everything: graphics stack, settings window, MQTT client are created on first need.
   The tray icon is drawn with temporary graphics objects until a popup is first shown;
   popup graphics resources are then kept (cheap with the software rasteriser) and
@@ -217,6 +220,21 @@ any means, is reported as `Event::FlyoutClosed`. The application watches the aud
 sessions only while the flyout shows the application list (open, output view, list
 expanded).
 
+Live sound levels (FR-054, FR-055): when the content asks for them (`FlyoutContent::levels`),
+the flyout window runs a 16 ms timer (`LEVEL_FRAME_MS`) while it is open and reports
+`Event::FlyoutLevels`; the handler reads `App::flyout_levels` (the engine's
+`AudioEngine::peaks`: the current device's meter, activated on first use, and each
+watched session's meter, grouped per application) and hands them to
+`Shell::set_flyout_levels`, then returns without the work done after other events. The
+view moves its meters (`controls/flyout/level.rs`) and paints only when the picture
+changed. Such a frame repaints the slider rectangles alone (`FlyoutView::level_rects`,
+`paint_levels`; `WindowSurface::render_parts` with `Present1` dirty rectangles): the
+flip-model swap chain hands back the buffer of the frame before the last, so a partial
+frame is only drawn once two frames in a row painted the same picture, otherwise the
+whole frame is painted. Measured (release, 225 %, one application playing): about 26 ms
+of processor time per second while the flyout is open and playing, none when closed or
+silent.
+
 ### Audio engine
 
 - `bv_audio::Engine` lives on the UI thread (COM single-threaded apartment). It keeps a
@@ -264,6 +282,11 @@ expanded).
   that cannot be opened is left to the session list) and handed out by
   `take_heard_apps`, so the Applications page remembers it even while the flyout is
   closed (FR-096).
+- Peak levels (`AudioEngine::peaks`, FR-054): read on request, never notified. Windows
+  meters a session before its own volume and mute (checked by the ignored live test
+  `application_peaks_are_read_before_its_volume_and_mute`), and an endpoint before the
+  endpoint volume (documented). The endpoint meter is activated the first time levels
+  are read for that binding; session meters come with the watched sessions.
 - Remembered applications (`bv_core::apps::AppList`, settings `[[applications]]` and
   `apps_custom_order`): learnt by `App::learn_apps` after every audio event and when the
   sessions start being watched; `AppList::arrange` gives the flyout its order and

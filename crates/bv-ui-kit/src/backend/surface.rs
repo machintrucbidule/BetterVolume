@@ -1,7 +1,7 @@
 //! A window's drawing surface: a composition swap chain shown through DirectComposition.
 
 use windows::core::Interface;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT,
 };
@@ -16,8 +16,8 @@ use windows::Win32::Graphics::Dxgi::Common::{
 };
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory2, IDXGIFactory2, IDXGISurface, IDXGISwapChain1, DXGI_CREATE_FACTORY_FLAGS,
-    DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
-    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    DXGI_PRESENT, DXGI_PRESENT_PARAMETERS, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
+    DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 
 use super::canvas::{self, Canvas};
@@ -35,6 +35,10 @@ pub struct WindowSurface {
     height: u32,
     scale: f32,
     shown: bool,
+    /// How many of the two buffers hold the picture of the last frame outside the parts a
+    /// level frame repaints ([`render_parts`](Self::render_parts)): 0 after a resize, 1
+    /// after a frame that changed the picture, 2 once a second frame painted the same.
+    same_frames: u8,
 }
 
 impl WindowSurface {
@@ -85,6 +89,7 @@ impl WindowSurface {
             height: height.max(1),
             scale,
             shown: false,
+            same_frames: 0,
         })
     }
 
@@ -134,6 +139,7 @@ impl WindowSurface {
         }?;
         self.width = width;
         self.height = height;
+        self.same_frames = 0;
         Ok(())
     }
 
@@ -143,6 +149,84 @@ impl WindowSurface {
         graphics: &Graphics,
         text_scale: f32,
         paint: impl FnOnce(&mut Canvas<'_>),
+    ) -> Result<(), GraphicsError> {
+        let result = self.draw_and_present(graphics, text_scale, paint, &[]);
+        // A failed frame may have left a buffer half drawn: trust neither.
+        self.same_frames = if result.is_ok() { 1 } else { 0 };
+        result
+    }
+
+    /// Paints a frame in which only `parts` (DIPs) changed since the last one, and shows
+    /// it: `paint_parts` paints what lies in the parts (background included) and is run
+    /// clipped to each of them, and Windows is told only these parts changed. The
+    /// flip-model swap chain hands back the buffer of the frame before the last one, so
+    /// this only works once both buffers hold the same picture outside the parts; until
+    /// then the whole frame is painted with `paint_all`.
+    pub fn render_parts(
+        &mut self,
+        graphics: &Graphics,
+        text_scale: f32,
+        parts: &[crate::Rect],
+        paint_all: impl FnOnce(&mut Canvas<'_>),
+        paint_parts: impl Fn(&mut Canvas<'_>),
+    ) -> Result<(), GraphicsError> {
+        if self.same_frames < 2 {
+            let result = self.draw_and_present(graphics, text_scale, paint_all, &[]);
+            self.same_frames = if result.is_ok() { self.same_frames + 1 } else { 0 };
+            return result;
+        }
+        // Whole pixels, so a part is replaced, never blended at its edges.
+        let (w, h) = (self.width as f32, self.height as f32);
+        let pixels: Vec<RECT> = parts
+            .iter()
+            .filter_map(|r| {
+                let left = (r.x * self.scale).floor().clamp(0.0, w);
+                let top = (r.y * self.scale).floor().clamp(0.0, h);
+                let right = (r.right() * self.scale).ceil().clamp(0.0, w);
+                let bottom = (r.bottom() * self.scale).ceil().clamp(0.0, h);
+                (right > left && bottom > top).then_some(RECT {
+                    left: left as i32,
+                    top: top as i32,
+                    right: right as i32,
+                    bottom: bottom as i32,
+                })
+            })
+            .collect();
+        if pixels.is_empty() {
+            return Ok(());
+        }
+        let scale = self.scale;
+        let clips: Vec<crate::Rect> = pixels
+            .iter()
+            .map(|p| {
+                crate::Rect::new(
+                    p.left as f32 / scale,
+                    p.top as f32 / scale,
+                    (p.right - p.left) as f32 / scale,
+                    (p.bottom - p.top) as f32 / scale,
+                )
+            })
+            .collect();
+        let each = |c: &mut Canvas<'_>| {
+            for clip in &clips {
+                c.clipped(*clip, |c| paint_parts(c));
+            }
+        };
+        let result = self.draw_and_present(graphics, text_scale, each, &pixels);
+        if result.is_err() {
+            self.same_frames = 0;
+        }
+        result
+    }
+
+    /// Paints with `paint` on the back buffer and presents it, telling Windows that only
+    /// `dirty` (physical pixels) changed when it is not empty.
+    fn draw_and_present(
+        &mut self,
+        graphics: &Graphics,
+        text_scale: f32,
+        paint: impl FnOnce(&mut Canvas<'_>),
+        dirty: &[RECT],
     ) -> Result<(), GraphicsError> {
         let gpu = graphics.gpu()?;
         let dpi = 96.0 * self.scale;
@@ -179,9 +263,21 @@ impl WindowSurface {
         // SAFETY: releases the target so the buffer can be presented or resized.
         unsafe { gpu.context.SetTarget(None) };
         drawn?;
-        // SAFETY: plain call. Interval 0: composition never tears, and waiting for the
-        // next vertical blank would only delay the frame.
-        unsafe { self.swap.Present(0, DXGI_PRESENT(0)) }.ok()?;
+        if dirty.is_empty() {
+            // SAFETY: plain call. Interval 0: composition never tears, and waiting for the
+            // next vertical blank would only delay the frame.
+            unsafe { self.swap.Present(0, DXGI_PRESENT(0)) }.ok()?;
+        } else {
+            let parameters = DXGI_PRESENT_PARAMETERS {
+                DirtyRectsCount: dirty.len() as u32,
+                pDirtyRects: dirty.as_ptr().cast_mut(),
+                pScrollRect: std::ptr::null_mut(),
+                pScrollOffset: std::ptr::null_mut(),
+            };
+            // SAFETY: `parameters` points at `dirty`, which outlives the call; every
+            // rectangle lies within the buffer (clamped by the caller). Interval 0 as above.
+            unsafe { self.swap.Present1(0, DXGI_PRESENT(0), &parameters) }.ok()?;
+        }
         if !self.shown {
             // SAFETY: plain call; makes the visual tree (set up in `new`) live.
             unsafe { gpu.composition.Commit() }?;

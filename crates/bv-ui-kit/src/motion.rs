@@ -93,6 +93,16 @@ pub const MENU_OPEN: Transition = Transition { duration_ms: 200, easing: CubicBe
 /// milliseconds: after an output switch, an application's sound reaches the new output a
 /// moment later, and its row must not disappear and come back.
 pub const ROW_REMOVAL_HOLD_MS: u32 = 1000;
+/// Live sound level (FR-054): period of the timer that reads the levels while the
+/// flyout shows them, in milliseconds (about one compositor frame).
+pub const LEVEL_FRAME_MS: u32 = 16;
+/// How fast a live level falls when the sound gets quieter, in track widths per second
+/// (it rises at once).
+pub const LEVEL_FALL_PER_S: f32 = 1.6;
+/// How long the mark of the highest level stays in place, in milliseconds.
+pub const PEAK_HOLD_MS: u32 = 1000;
+/// How fast that mark then falls, in track widths per second.
+pub const PEAK_FALL_PER_S: f32 = 0.9;
 /// Bubble entrance (FR-105): rises from the bottom edge of the screen (from behind a bottom
 /// taskbar), like the Windows volume indicator.
 pub const BUBBLE_OPEN: Transition =

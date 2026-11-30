@@ -188,6 +188,9 @@ pub struct FlyoutContent {
     pub wheel_step: u8,
     /// How tall the panel is.
     pub height: PanelHeight,
+    /// The sliders show the live sound level (FR-054), given by
+    /// [`FlyoutView::set_levels`](super::FlyoutView::set_levels).
+    pub levels: bool,
 }
 
 /// How tall the flyout is.

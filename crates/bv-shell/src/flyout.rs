@@ -12,11 +12,12 @@ use std::time::Instant;
 use bv_ui_kit::access::AccessAction;
 use bv_ui_kit::backend::Graphics;
 use bv_ui_kit::controls::flyout::{
-    FlyoutAction, FlyoutContent, FlyoutKey, FlyoutView, GraphicsMeasure, Response, VolumeIcon,
+    FlyoutAction, FlyoutContent, FlyoutKey, FlyoutView, GraphicsMeasure, Response, SliderTarget,
+    VolumeIcon,
 };
 use bv_ui_kit::controls::tooltip;
 use bv_ui_kit::motion::{
-    FLYOUT_CLOSE, FLYOUT_OPEN, FLYOUT_RESIZE, RESIZE_FRAME_MS, ROW_REMOVAL_HOLD_MS,
+    FLYOUT_CLOSE, FLYOUT_OPEN, FLYOUT_RESIZE, LEVEL_FRAME_MS, RESIZE_FRAME_MS, ROW_REMOVAL_HOLD_MS,
     TOOLTIP_DELAY_MS,
 };
 use bv_ui_kit::theme::Material;
@@ -53,6 +54,8 @@ const TIMER_RESIZE: usize = 11;
 const TIMER_TOOLTIP: usize = 12;
 /// Timer of the flyout window ending the hold of application rows that vanished.
 const TIMER_ROWS: usize = 13;
+/// Timer of the flyout window reading the live levels while the sliders show them (FR-054).
+const TIMER_LEVELS: usize = 14;
 
 /// Posted to the message window when the flyout has been hidden.
 pub(crate) const WM_FLYOUT_CLOSED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 4;
@@ -87,6 +90,8 @@ pub(crate) struct FlyoutState {
     /// The latest content, while application rows it no longer has are still shown for a
     /// moment (they may come back at once: no jump).
     held: Option<FlyoutContent>,
+    /// The timer reading the live levels runs (FR-054).
+    levels_timer: bool,
 }
 
 /// What a frame painted at rest depends on.
@@ -204,6 +209,75 @@ impl Shell {
             self.watch_foreground();
         };
         popup.show(&graphics, layout, origin, motion, Unfocused::Then(&watch));
+        self.sync_level_timer(&popup);
+    }
+
+    /// Hands the live levels read now to the open flyout (FR-054): the loudest sample of
+    /// each volume row that has one, as Windows gives it; rows left out are silent. Call
+    /// it on [`Event::FlyoutLevels`]. Paints only when the picture changed.
+    pub fn set_flyout_levels(&self, peaks: &[(SliderTarget, f32)]) {
+        if !self.flyout_visible() || self.flyout_closing.get() {
+            return;
+        }
+        let Some(popup) = self.flyout_popup.borrow().clone() else { return };
+        let changed = {
+            let Ok(mut state) = self.flyout_state.try_borrow_mut() else { return };
+            // A height change paints every frame anyway.
+            let resizing = state.resize.is_some();
+            let Some(view) = state.view.as_mut() else { return };
+            view.set_levels(peaks, Instant::now()) && !resizing
+        };
+        if changed {
+            if let Some(graphics) = self.graphics() {
+                self.repaint_levels(&popup, &graphics);
+            }
+        }
+    }
+
+    /// Paints again only the sliders that show a level (the rest of the panel is the
+    /// same): a frame costs a fraction of a whole repaint.
+    fn repaint_levels(&self, popup: &Popup, graphics: &Graphics) {
+        let mut guard = self.flyout_state.borrow_mut();
+        let state = &mut *guard;
+        let (Some(view), Some(theme)) = (state.view.as_ref(), state.theme) else { return };
+        let parts = view.level_rects();
+        state.last_frame = None;
+        let result = popup.repaint_parts(
+            graphics,
+            theme.text_scale,
+            &parts,
+            |c| view.paint(c, &theme),
+            |c| view.paint_levels(c, &theme),
+        );
+        if let Err(error) = result {
+            crate::log::error(&format!("flyout levels not redrawn: {error}"));
+            drop(guard);
+            self.recover_flyout(popup);
+        }
+    }
+
+    /// Runs the timer reading the live levels exactly while the open flyout shows them:
+    /// nothing is read while it is closed or the option is off (FR-054).
+    fn sync_level_timer(&self, popup: &Popup) {
+        let wanted = self.flyout_visible()
+            && self.flyout_state.borrow().view.as_ref().is_some_and(FlyoutView::shows_levels);
+        let running = self.flyout_state.borrow().levels_timer;
+        let started = if wanted && !running {
+            // SAFETY: a timer of our own window, killed when the flyout hides.
+            let id = unsafe { SetTimer(Some(popup.window()), TIMER_LEVELS, LEVEL_FRAME_MS, None) };
+            if id == 0 {
+                crate::log::error("flyout levels timer not started");
+            }
+            id != 0
+        } else {
+            if !wanted && running {
+                // SAFETY: a timer of our own window.
+                let _ = unsafe { KillTimer(Some(popup.window()), TIMER_LEVELS) };
+            }
+            wanted
+        };
+        // Only a timer that really runs counts: the next content update tries again.
+        self.flyout_state.borrow_mut().levels_timer = started;
     }
 
     /// Shows new content in the open flyout (state changed from anywhere, FR-003). The
@@ -263,6 +337,7 @@ impl Shell {
             self.repaint_flyout(&popup, &graphics);
         }
         self.refresh_tooltip(&popup);
+        self.sync_level_timer(&popup);
     }
 
     /// Closes the flyout (nothing happens if it is closed). The application hears of it
@@ -279,6 +354,7 @@ impl Shell {
             let _ = KillTimer(Some(popup.window()), TIMER_RESIZE);
             let _ = KillTimer(Some(popup.window()), TIMER_TOOLTIP);
             let _ = KillTimer(Some(popup.window()), TIMER_ROWS);
+            let _ = KillTimer(Some(popup.window()), TIMER_LEVELS);
             // A drag in progress ends (the window procedure sees the capture change).
             let _ = ReleaseCapture();
         }
@@ -291,6 +367,7 @@ impl Shell {
             state.resize = None;
             state.held = None;
             state.tracking_leave = false;
+            state.levels_timer = false;
         }
         self.flyout_closing.set(false);
         // SAFETY: posting a message without pointers to our own window.
@@ -464,7 +541,12 @@ impl Shell {
             Some(_) => drop(self.flyout_popup.borrow_mut().take()),
             None => {}
         }
-        self.flyout_state.borrow_mut().forget_frame();
+        {
+            let mut state = self.flyout_state.borrow_mut();
+            state.forget_frame();
+            // A new window has no timer of its own yet.
+            state.levels_timer = false;
+        }
         match Popup::create(self.window, crate::popup::FLYOUT_CLASS) {
             Ok(popup) => {
                 let popup = Rc::new(popup);
@@ -594,6 +676,13 @@ impl Shell {
                 let held = self.flyout_state.borrow_mut().held.take();
                 if held.is_some() {
                     self.apply_content(held);
+                }
+                return Some(LRESULT(0));
+            }
+            WM_TIMER if wparam.0 == TIMER_LEVELS => {
+                // The application reads the levels and hands them back (FR-054).
+                if self.flyout_visible() && !self.flyout_closing.get() {
+                    dispatch(Event::FlyoutLevels);
                 }
                 return Some(LRESULT(0));
             }

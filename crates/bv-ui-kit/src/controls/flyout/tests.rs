@@ -76,6 +76,7 @@ fn content(tiles: usize, apps: usize, expanded: bool) -> FlyoutContent {
         wheel_step: 2,
         // Most tests check the panel fitting its content; the full height has its own.
         height: PanelHeight::Content,
+        levels: false,
     }
 }
 
@@ -570,4 +571,285 @@ fn the_update_line_grows_with_large_text_and_lines_up_with_the_gear() {
     assert_eq!(close.x + close.width / 2.0, settings.x + settings.width / 2.0);
     let install = with.node_rect(NodeKey::UpdateAction).unwrap();
     assert!(install.height >= crate::tokens::typography::CAPTION_STRONG.line_height * 2.25);
+}
+
+// ----- Live levels (FR-054) -----
+
+fn with_levels() -> FlyoutContent {
+    FlyoutContent { levels: true, ..content(2, 2, true) }
+}
+
+fn app(i: u64) -> SliderTarget {
+    SliderTarget::App(ItemKey(100 + i))
+}
+
+/// Reads `peaks` every 16 ms for `ms` milliseconds after `start`; returns the last time.
+fn feed(v: &mut FlyoutView, peaks: &[(SliderTarget, f32)], start: Instant, ms: u64) -> Instant {
+    let mut now = start;
+    for _ in 0..ms / 16 {
+        now += std::time::Duration::from_millis(16);
+        v.set_levels(peaks, now);
+    }
+    now
+}
+
+#[test]
+fn levels_show_only_when_the_content_asks_for_them() {
+    let now = Instant::now();
+    let mut off = view(content(2, 2, true));
+    assert!(!off.shows_levels());
+    assert!(!off.set_levels(&[(SliderTarget::Main, 1.0)], now), "nothing drawn");
+    assert_eq!(off.meter(SliderTarget::Main), None);
+    assert!(off.at_rest());
+
+    let mut on = view(with_levels());
+    assert!(on.shows_levels());
+    assert!(on.set_levels(&[(SliderTarget::Main, 1.0), (app(1), 0.1)], now));
+    assert_eq!(on.meter(SliderTarget::Main), Some((1.0, 1.0)));
+    let (shown, _) = on.meter(app(1)).expect("a level for the second application");
+    assert!((shown - super::level::fraction(0.1)).abs() < 1e-6);
+    assert_eq!(on.meter(app(0)), None, "a row left out is silent");
+    assert!(!on.at_rest(), "a level is drawn: the frame cannot be kept");
+    // Unknown rows are ignored.
+    assert!(!on.set_levels(&[(SliderTarget::Main, 1.0), (app(1), 0.1), (app(9), 1.0)], now));
+    assert_eq!(on.meter(app(9)), None);
+
+    // Silence: the levels fall, the marks hold then fall; once all is at zero nothing
+    // changes any more and the view is at rest again.
+    let later = feed(&mut on, &[], now, 3000);
+    assert_eq!(on.meter(SliderTarget::Main), None);
+    assert!(on.at_rest());
+    assert!(!on.set_levels(&[], later + std::time::Duration::from_millis(16)));
+
+    // Turned off while showing: nothing is drawn any more, the view is at rest at once.
+    on.set_levels(&[(SliderTarget::Main, 1.0)], later);
+    on.set_content(content(2, 2, true), &Fixed, 1.0, 2000.0);
+    assert_eq!(on.meter(SliderTarget::Main), None);
+    assert!(on.at_rest());
+    assert!(!on.set_levels(&[(SliderTarget::Main, 1.0)], later));
+}
+
+#[test]
+fn levels_of_hidden_rows_and_of_the_other_view_start_afresh() {
+    let now = Instant::now();
+    let mut v = view(with_levels());
+    v.set_levels(&[(SliderTarget::Main, 0.5), (app(0), 0.5)], now);
+    // The list collapses: its rows have no level any more.
+    v.set_content(FlyoutContent { levels: true, ..content(2, 2, false) }, &Fixed, 1.0, 2000.0);
+    v.set_levels(&[(SliderTarget::Main, 0.5), (app(0), 0.5)], now);
+    assert_eq!(v.meter(app(0)), None);
+    assert!(v.meter(SliderTarget::Main).is_some());
+    // The microphone view: its main row is another device.
+    let mut input = FlyoutContent { levels: true, ..content(2, 2, false) };
+    if let Some(tabs) = input.tabs.as_mut() {
+        tabs.selected = FlyoutTab::Input;
+    }
+    v.set_content(input, &Fixed, 1.0, 2000.0);
+    assert_eq!(v.meter(SliderTarget::Main), None);
+}
+
+/// The flyout painted by the real backend, dark mode without transparency.
+fn rendered(v: &FlyoutView) -> (crate::backend::Pixels, Theme) {
+    use crate::backend::{DeviceKind, Graphics};
+    let inputs = crate::ThemeInputs { transparency: false, ..crate::ThemeInputs::default() };
+    let theme = Theme::shell(&inputs);
+    let gfx = Graphics::new(DeviceKind::Software).expect("graphics");
+    let size = v.size();
+    let pixels = gfx
+        .rasterize(size.width.ceil() as u32, size.height.ceil() as u32, 1.0, 1.0, |c| {
+            v.paint(c, &theme)
+        })
+        .expect("rasterize");
+    (pixels, theme)
+}
+
+/// The colour at `share` of the main slider's track (0 = its left end).
+fn track_pixel(v: &FlyoutView, pixels: &crate::backend::Pixels, share: f32) -> [u8; 3] {
+    let rect = v.node_rect(NodeKey::Slider(SliderTarget::Main)).unwrap();
+    let x = (rect.x + share * rect.width).floor() as u32;
+    let y = (rect.y + rect.height / 2.0).floor() as u32;
+    let [b, g, r, _] = pixels.pixel(x, y);
+    [r, g, b]
+}
+
+fn rgb(color: crate::Color) -> [u8; 3] {
+    let byte = |v: f32| (v * 255.0).round() as u8;
+    [byte(color.r), byte(color.g), byte(color.b)]
+}
+
+fn close(a: [u8; 3], b: [u8; 3]) -> bool {
+    a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 3)
+}
+
+#[test]
+fn the_level_lies_in_the_track_over_the_blue_and_the_grey_alike() {
+    // The main slider is at 40: 25 % of the track is blue, 80 % grey.
+    let now = Instant::now();
+    let mut v = view(with_levels());
+    let (plain, theme) = rendered(&v);
+    let (blue, grey) = (track_pixel(&v, &plain, 0.25), track_pixel(&v, &plain, 0.8));
+    assert!(close(blue, rgb(theme.accent_fill)), "{blue:?}");
+    let level = rgb(theme.controls.slider_level);
+    assert!(!close(grey, level) && !close(blue, level));
+
+    // Full scale: the level covers the whole track, in the other accent shade.
+    v.set_levels(&[(SliderTarget::Main, 1.0)], now);
+    let (full, _) = rendered(&v);
+    assert!(close(track_pixel(&v, &full, 0.25), level), "over the blue part");
+    assert!(close(track_pixel(&v, &full, 0.8), level), "over the grey part");
+
+    // Half a second of silence: the level has fallen to a fifth of the track, the mark
+    // still holds at the end.
+    feed(&mut v, &[], now, 500);
+    let (shown, peak) = v.meter(SliderTarget::Main).unwrap();
+    assert!(shown < 0.25 && peak == 1.0, "{shown} {peak}");
+    let (falling, _) = rendered(&v);
+    assert!(close(track_pixel(&v, &falling, 0.8), grey), "the grey is back after the level");
+    assert!(close(track_pixel(&v, &falling, 0.999), level), "the mark at the end");
+
+    // Muted: the same level, faded, the track colours showing through.
+    let mut muted = with_levels();
+    muted.main.muted = true;
+    let mut v = view(muted);
+    v.set_levels(&[(SliderTarget::Main, 1.0)], now);
+    let (faded, _) = rendered(&v);
+    let over_grey = track_pixel(&v, &faded, 0.8);
+    assert!(!close(over_grey, level) && !close(over_grey, grey), "{over_grey:?}");
+
+    // A disabled row (no device) shows no level.
+    let mut disabled = with_levels();
+    disabled.main.enabled = false;
+    let mut v = view(disabled);
+    let (before, _) = rendered(&v);
+    v.set_levels(&[(SliderTarget::Main, 1.0)], now);
+    let (after, _) = rendered(&v);
+    assert_eq!(track_pixel(&v, &before, 0.8), track_pixel(&v, &after, 0.8));
+}
+
+/// The situations a frame of levels must survive (`a_level_frame_gives_the_pixels_of_a_whole_frame`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Around {
+    Nothing,
+    /// The keyboard focus indicator touches the slider it surrounds.
+    Focus(SliderTarget),
+    /// The thumb grows under the pointer.
+    Hover(SliderTarget),
+    /// The list scrolled: a row cut at the top of the visible part.
+    Scrolled,
+    /// Sliders at their ends: the thumb over the start and over the end of the level.
+    Ends,
+    /// High contrast: system colours, a muted row in the disabled colour.
+    HighContrast,
+}
+
+#[test]
+fn a_level_frame_gives_the_pixels_of_a_whole_frame() {
+    // A frame where only the levels moved repaints the slider rectangles alone, over the
+    // previous frame: the result must be the whole new frame, pixel for pixel, in both
+    // modes, with the translucent material and at a fractional scaling.
+    use crate::backend::{DeviceKind, Graphics};
+    use crate::theme::HighContrastColors;
+    let gfx = Graphics::new(DeviceKind::Software).expect("graphics");
+    let scale = 1.5;
+    let (dark, light) = (crate::ThemeMode::Dark, crate::ThemeMode::Light);
+    let cases = [
+        (dark, Around::Nothing),
+        (light, Around::Nothing),
+        (dark, Around::Focus(SliderTarget::Main)),
+        (light, Around::Focus(app(0))),
+        (dark, Around::Hover(app(1))),
+        (light, Around::Scrolled),
+        (dark, Around::Ends),
+        (dark, Around::HighContrast),
+    ];
+    for (mode, around) in cases {
+        let high_contrast = (around == Around::HighContrast).then_some(HighContrastColors {
+            window: crate::Color::BLACK,
+            window_text: crate::Color::WHITE,
+            highlight: crate::Color::rgb(0x1AEBFF),
+            highlight_text: crate::Color::BLACK,
+            gray_text: crate::Color::rgb(0x3FF23F),
+            button_face: crate::Color::BLACK,
+            button_text: crate::Color::WHITE,
+            hotlight: crate::Color::rgb(0xFFFF00),
+        });
+        let inputs = crate::ThemeInputs {
+            system_mode: mode,
+            high_contrast,
+            ..crate::ThemeInputs::default()
+        };
+        let theme = Theme::shell(&inputs);
+        let now = Instant::now();
+        let rows = if around == Around::Scrolled { 6 } else { 2 };
+        let mut c = FlyoutContent { levels: true, ..content(2, rows, true) };
+        if let Some(apps) = c.apps.as_mut() {
+            apps.rows[1].muted = true;
+            if around == Around::Ends {
+                apps.rows[0].volume = 100;
+            }
+        }
+        if around == Around::Ends {
+            c.main.volume = 0;
+        }
+        let max_height = if around == Around::Scrolled { 380.0 } else { 2000.0 };
+        let mut v = FlyoutView::new(c, &Fixed, 1.0, max_height);
+        match around {
+            Around::Focus(target) => {
+                for _ in 0..40 {
+                    if v.focus == Some(NodeKey::Slider(target)) {
+                        break;
+                    }
+                    v.key(FlyoutKey::Tab { back: false });
+                }
+                assert_eq!(v.focus, Some(NodeKey::Slider(target)));
+                assert!(v.focus_visible);
+            }
+            Around::Hover(target) => {
+                v.pointer_move(centre(&v, NodeKey::Slider(target)));
+                assert_eq!(v.hot, Some(NodeKey::Slider(target)));
+            }
+            Around::Scrolled => {
+                assert!(v.scrolls());
+                // Half a row: the first rows are cut at the top of the visible list.
+                v.scroll = 30.0;
+                v.clamp_scroll();
+                assert!(v.scroll > 0.0);
+            }
+            _ => {}
+        }
+        let all: Vec<(SliderTarget, f32)> = std::iter::once((SliderTarget::Main, 0.3))
+            .chain((0..rows as u64).map(|i| (app(i), 0.9 - 0.1 * i as f32)))
+            .collect();
+        v.set_levels(&all, now);
+        let before = v.clone();
+        feed(&mut v, &[(SliderTarget::Main, 0.05)], now, 300);
+        let size = v.size();
+        let (w, h) = ((size.width * scale).ceil() as u32, (size.height * scale).ceil() as u32);
+        let whole = gfx.rasterize(w, h, scale, 1.0, |c| v.paint(c, &theme)).expect("whole");
+        // The parts as the window surface cuts them: whole pixels.
+        let parts: Vec<Rect> = v
+            .level_rects()
+            .into_iter()
+            .map(|r| {
+                let (x0, y0) = ((r.x * scale).floor(), (r.y * scale).floor());
+                let (x1, y1) = ((r.right() * scale).ceil(), (r.bottom() * scale).ceil());
+                Rect::new(x0 / scale, y0 / scale, (x1 - x0) / scale, (y1 - y0) / scale)
+            })
+            .collect();
+        assert!(parts.len() >= 2, "{around:?}: the master volume and the visible rows");
+        let patched = gfx
+            .rasterize(w, h, scale, 1.0, |c| {
+                before.paint(c, &theme);
+                for part in &parts {
+                    c.clipped(*part, |c| v.paint_levels(c, &theme));
+                }
+            })
+            .expect("patched");
+        assert!(whole != gfx.rasterize(w, h, scale, 1.0, |c| before.paint(c, &theme)).unwrap());
+        let differing = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| whole.pixel(x, y) != patched.pixel(x, y))
+            .count();
+        assert_eq!(differing, 0, "{mode:?} {around:?}: pixels differing from a whole frame");
+    }
 }

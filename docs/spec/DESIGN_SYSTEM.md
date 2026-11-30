@@ -138,6 +138,7 @@ Windows menu used when drawing fails keeps the pointer placement.
 | Flyout height change ("fits the content" only) | 250 ms | decelerate | the edge away from the taskbar moves; the content above the application list stays, the master volume and footer stay against the taskbar, the list is revealed or cut |
 | Bubble open | 250 ms | decelerate | rises from the bottom edge of the screen whatever the taskbar position (from behind a bottom taskbar; in place when a full-screen program is in front), stepped by a 10 ms timer: the UI thread is never held |
 | Bubble close | 167 ms | accelerate | sinks back to the bottom edge, about 2 s after the last update |
+| Live sound level (FR-054) | read every 16 ms | — | rises at once, falls 1.6 track widths/s; its mark holds 1 s then falls 0.9 track widths/s (§12) |
 
 The whole window moves, frame and material included, one position per compositor frame,
 placed just below the taskbar in the z-order so the part not yet risen is hidden behind
@@ -204,6 +205,19 @@ Hit area 32 high. Track 4, rounded, full width: accent up to the thumb, slider t
 colour after. Thumb 20: solid thumb colour, 1-DIP outline; inner accent disc 12 at rest,
 14 under the pointer, 10 pressed (accent 80 %). Disabled: accent-disabled colour
 everywhere. Travel: the thumb centre moves from 10 to width - 10.
+
+Live sound level (FR-054, `controls/flyout/level.rs`): inside the 4-DIP track, from its
+left end, over the accent part and the track colour alike, drawn before the thumb (which
+covers it). Colour `slider_level`: the other shade of the accent, the accent itself in
+dark mode (darker than the Light 2 fill), Light 2 in light mode (lighter than the Dark 1
+fill), the hyperlink system colour in high contrast. Length: the Windows peak on a decibel
+scale, 48 dB below full scale (empty) to full scale (the whole track). Mark of the highest
+level: 2 DIP wide, track height, same colour. Muted row: level and mark at 40 % opacity
+(high contrast: the disabled system colour, opaque).
+Disabled row: none. Motion (`motion.rs`): read every 16 ms while shown; rises at once,
+falls 1.6 track widths per second; the mark holds 1 s, then falls 0.9 track widths per
+second. A frame where only levels moved repaints the slider rectangles alone (background
+and sliders, `FlyoutView::paint_levels`), which gives the same pixels as a whole frame.
 
 ## 13. Section header and footer (FR-060, FR-033)
 

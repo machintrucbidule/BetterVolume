@@ -7,7 +7,9 @@ use std::time::Instant;
 use windows::Win32::Devices::FunctionDiscovery::{
     PKEY_Device_EnumeratorName, PKEY_Device_FriendlyName,
 };
-use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioEndpointVolumeCallback};
+use windows::Win32::Media::Audio::Endpoints::{
+    IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioMeterInformation,
+};
 use windows::Win32::Media::Audio::{
     eCapture, eCommunications, eConsole, eRender, EDataFlow, ERole, IMMDevice, IMMDeviceEnumerator,
     IMMNotificationClient, MMDeviceEnumerator, PKEY_AudioEndpoint_FormFactor, DEVICE_STATE,
@@ -29,7 +31,7 @@ use crate::sessions::SessionWatch;
 use crate::signals::{DeviceWatcher, Signal, Sink, VolumeWatcher};
 use crate::{
     AppKey, AudioEngine, AudioError, Changes, DeviceInfo, DeviceState, Endpoint, Flow, FormFactor,
-    HeardApp, Notify, Role, Stream, SwitchScope,
+    HeardApp, Notify, Peaks, Role, Stream, SwitchScope,
 };
 
 /// What the engine currently knows; what the [`AudioEngine`] accessors return.
@@ -48,7 +50,16 @@ struct BoundEndpoint {
     generation: u64,
     volume: IAudioEndpointVolume,
     watcher: IAudioEndpointVolumeCallback,
+    /// The peak meter of the device, activated the first time levels are read (FR-054):
+    /// nothing more is held while the levels are never shown.
+    meter: Option<IAudioMeterInformation>,
+    /// When Windows last refused the meter: asked again only after [`METER_RETRY`]
+    /// (levels are read about 60 times a second).
+    meter_refused: Option<Instant>,
 }
+
+/// How long after a refused peak meter it is asked for again.
+const METER_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl Drop for BoundEndpoint {
     fn drop(&mut self) {
@@ -752,6 +763,39 @@ impl AudioEngine for Engine {
         result.map_err(|e| self.device_failed(e))
     }
 
+    fn peaks(&mut self, flow: Flow) -> Peaks {
+        let Some(core) = self.core.as_mut() else { return Peaks::default() };
+        let now = Instant::now();
+        let wanted = core.endpoints[flow.index()].as_ref().filter(|b| {
+            b.meter.is_none()
+                && b.meter_refused.is_none_or(|at| now.duration_since(at) >= METER_RETRY)
+        });
+        let meter = wanted.map(|bound| {
+            let device = core.device(&bound.device_id).ok();
+            device.and_then(|d| {
+                // SAFETY: activating a documented interface on a valid device.
+                unsafe { d.Activate::<IAudioMeterInformation>(CLSCTX_ALL, None) }.ok()
+            })
+        });
+        let device = match core.endpoints[flow.index()].as_mut() {
+            Some(bound) => {
+                match meter {
+                    Some(Some(meter)) => bound.meter = Some(meter),
+                    Some(None) => bound.meter_refused = Some(now),
+                    None => {}
+                }
+                // SAFETY: plain call on a valid interface.
+                bound.meter.as_ref().and_then(|m| unsafe { m.GetPeakValue() }.ok())
+            }
+            None => None,
+        };
+        let apps = match (flow, core.sessions.as_ref()) {
+            (Flow::Output, Some(watch)) => watch.peaks(),
+            _ => Vec::new(),
+        };
+        Peaks { device: device.map(|p| p.clamp(0.0, 1.0)), apps }
+    }
+
     fn process_signals(&mut self) -> Changes {
         let mut changes = Changes::default();
         let (mut devices, mut defaults, mut sessions, mut service) = (false, false, false, false);
@@ -970,7 +1014,14 @@ fn bind(
     let watcher = VolumeWatcher::create(sink, flow, generation);
     // SAFETY: `watcher` stays alive in `BoundEndpoint` until its `drop` unregisters it.
     unsafe { volume.RegisterControlChangeNotify(&watcher) }.ok()?;
-    Some(BoundEndpoint { device_id: id.to_owned(), generation, volume, watcher })
+    Some(BoundEndpoint {
+        device_id: id.to_owned(),
+        generation,
+        volume,
+        watcher,
+        meter: None,
+        meter_refused: None,
+    })
 }
 
 fn read_endpoint(volume: &IAudioEndpointVolume, id: &str) -> Option<Endpoint> {

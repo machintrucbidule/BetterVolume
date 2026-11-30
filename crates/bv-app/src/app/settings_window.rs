@@ -80,10 +80,12 @@ enum Setting {
     Licence,
     Project,
     Log,
+    /// FR-055 (last: the keys of the others stay as they were).
+    LiveLevels,
 }
 
 impl Setting {
-    const ALL: [Setting; 18] = [
+    const ALL: [Setting; 19] = [
         Setting::Autostart,
         Setting::Language,
         Setting::Microphones,
@@ -102,6 +104,7 @@ impl Setting {
         Setting::Licence,
         Setting::Project,
         Setting::Log,
+        Setting::LiveLevels,
     ];
 
     fn key(self) -> SettingKey {
@@ -506,6 +509,13 @@ impl<E: AudioEngine> App<E> {
                 height,
             ),
             self.card(
+                Setting::LiveLevels,
+                Icon::Equalizer,
+                Msg::SettingsLiveLevels,
+                Some(Msg::SettingsLiveLevelsHelp),
+                self.toggle(g.live_levels),
+            ),
+            self.card(
                 Setting::SwitchNotification,
                 Icon::Notification,
                 Msg::SettingsSwitchNotification,
@@ -649,6 +659,7 @@ impl<E: AudioEngine> App<E> {
                 }
                 Some(Setting::SwitchNotification) => self.general_mut().switch_notification = on,
                 Some(Setting::VolumeBubble) => self.general_mut().volume_bubble = on,
+                Some(Setting::LiveLevels) => self.general_mut().live_levels = on,
                 Some(Setting::HideIcon) => return self.set_volume_icon_hidden(on),
                 _ => {}
             },
@@ -912,6 +923,7 @@ mod tests {
                 "VolumeBubble",
                 "# Panel and notifications",
                 "FlyoutHeight",
+                "LiveLevels",
                 "SwitchNotification",
             ]
         );
@@ -1049,6 +1061,13 @@ mod tests {
         assert_eq!(app.flyout_content().height, bv_ui_kit::controls::flyout::PanelHeight::Full);
         app.settings_action(SettingsAction::Choose(Setting::FlyoutHeight.key(), 1));
         assert_eq!(app.settings().general.flyout_height, FlyoutHeight::Content);
+        // The live sound level (FR-055): off by default, on at once in the flyout.
+        assert!(!app.flyout_content().levels);
+        app.settings_action(SettingsAction::Toggle(Setting::LiveLevels.key(), true));
+        assert!(app.settings().general.live_levels);
+        assert!(app.flyout_content().levels);
+        app.settings_action(SettingsAction::Toggle(Setting::LiveLevels.key(), false));
+        assert!(!app.flyout_content().levels);
         // Out-of-range choices change nothing.
         app.settings_action(SettingsAction::Choose(Setting::Wheel.key(), 10));
         app.settings_action(SettingsAction::Choose(Setting::Scope.key(), 3));

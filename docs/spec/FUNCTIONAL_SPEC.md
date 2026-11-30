@@ -116,6 +116,21 @@ Wording: **must** = required for v1.
 - **FR-052** Moving the slider while muted unmutes (Windows behaviour).
 - **FR-053** When the current device changes, the row immediately shows the new device's
   volume and mute state.
+- **FR-054** Live sound level (when FR-055 is on): the slider of every volume row (the
+  master volume, the microphone level and each application of FR-062) shows, inside its
+  track, the sound playing now, in a second shade of the accent colour over the filled and
+  the empty part alike, the thumb drawn over it. Each application shows the sound it sends,
+  *before* its own slider and mute (an application set to 10 or muted still shows its whole
+  level); the master volume shows what goes to the output (every application after its own
+  slider), before the master volume; the microphone shows a level only while another
+  application records from it: BetterVolume never opens the microphone itself (no
+  "microphone in use" indicator, no Bluetooth headset switched to call quality). One bar
+  per row (the loudest channel; for an application, its loudest stream), on a decibel
+  scale; it rises at once and falls smoothly, and a short mark stays one second at the
+  highest level, then falls. A muted row shows the same, faded, the blue of its slider
+  visible underneath. A row without a device, and an application with no stream on the
+  output yet (FR-061), show no level. The levels are read only while the panel is open:
+  the tray icon, the wheel bubble and Home Assistant show none.
 
 ### 3.5 Application volumes
 - **FR-060** Collapsible section; expanded/collapsed state is remembered across openings and
@@ -179,7 +194,7 @@ Wording: **must** = required for v1.
 
 The page is in four titled groups: "Startup and language" (FR-074, FR-075), "Devices"
 (FR-072, FR-076), "Icon next to the clock" (FR-078, FR-079, FR-073, FR-081) and "Panel
-and notifications" (FR-082, FR-077).
+and notifications" (FR-082, FR-055, FR-077).
 
 - **FR-072** Device-switch scope: "media and calls" (default) / "media only" / "calls only".
 - **FR-073** Wheel step: 1–10, default 2. Applies to tray icon and all sliders.
@@ -205,6 +220,8 @@ and notifications" (FR-082, FR-077).
 - **FR-081** Volume bubble of the wheel and middle click (FR-017): on/off (default on).
 - **FR-082** Flyout height: "Fits the content" (default) or "Whole screen height" (FR-023).
   A choice already saved is kept.
+- **FR-055** Live sound level (FR-054): on/off (default off), applied at once to an open
+  panel.
 - **FR-083** Tray icon size: "Normal" (default, the size of the Windows icon) or "Large",
   for every picture (FR-011) and look (FR-084), applied at once. The Windows volume
   glyph already spans the whole width of the square Windows gives a notification-area

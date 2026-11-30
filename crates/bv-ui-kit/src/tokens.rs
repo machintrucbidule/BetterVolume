@@ -153,6 +153,13 @@ pub mod slider {
     pub const THUMB: f32 = 20.0;
     /// Diameter of the thumb's inner disc at rest, under the pointer, and pressed.
     pub const INNER: (f32, f32, f32) = (12.0, 14.0, 10.0);
+    /// Live sound level (FR-054): width of the mark held at the highest level.
+    pub const PEAK_MARK: f32 = 2.0;
+    /// Opacity of the live level of a muted row (its blue stays visible underneath).
+    pub const LEVEL_MUTED_OPACITY: f32 = 0.4;
+    /// The live level fills the track on a decibel scale, from this many decibels below
+    /// full scale (empty) to full scale (the whole track).
+    pub const LEVEL_RANGE_DB: f32 = 48.0;
 }
 
 /// Section header of the application list (FR-060).

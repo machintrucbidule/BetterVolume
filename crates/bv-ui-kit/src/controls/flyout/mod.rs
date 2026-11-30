@@ -11,9 +11,11 @@
 
 mod content;
 mod layout;
+mod level;
 mod paint;
 
 use std::hash::{Hash, Hasher};
+use std::time::Instant;
 
 pub use content::{
     AppsSection, DeviceTile, Devices, FlyoutAction, FlyoutContent, FlyoutTab, Footer, ItemKey,
@@ -145,6 +147,8 @@ pub struct FlyoutView {
     drag: Option<Drag>,
     /// The last tile that had the focus, to come back to it.
     last_tile: Option<ItemKey>,
+    /// The live level of each volume row that has one (FR-054).
+    meters: Vec<(SliderTarget, level::Meter)>,
 }
 
 impl FlyoutView {
@@ -172,6 +176,7 @@ impl FlyoutView {
             focus_visible: false,
             drag: None,
             last_tile: None,
+            meters: Vec::new(),
         };
         view.shown_height = view.height();
         view
@@ -232,6 +237,11 @@ impl FlyoutView {
         self.pending = None;
         let restructured = !self.content.same_structure(&content);
         let old = std::mem::replace(&mut self.content, content);
+        // The other view: its main row is another device, whose level starts afresh.
+        let tab = |c: &FlyoutContent| c.tabs.as_ref().map(|t| t.selected);
+        if tab(&old) != tab(&self.content) || !self.content.levels {
+            self.meters.clear();
+        }
         let old_layout =
             std::mem::replace(&mut self.layout, layout::layout(&self.content, measure, text_scale));
         // Only a panel fitting its content shrinks; a full-height one keeps its size.
@@ -300,6 +310,86 @@ impl FlyoutView {
             && self.ghost.is_none()
             && self.scroll == 0.0
             && (self.shown_height - self.height()).abs() < 0.01
+            && self.meters.iter().all(|(_, meter)| meter.silent())
+    }
+
+    // ----- Live levels (FR-054) -----
+
+    /// Whether the sliders show the live sound level: the host then reads the levels
+    /// and hands them to [`set_levels`](Self::set_levels) about once a frame.
+    pub fn shows_levels(&self) -> bool {
+        self.content.levels
+    }
+
+    /// The levels read from Windows at `now`: the loudest sample of each volume row that
+    /// has one (0.0 to 1.0, as Windows gives it); a row left out is silent. Returns
+    /// whether the picture changed (the host then paints again).
+    pub fn set_levels(&mut self, peaks: &[(SliderTarget, f32)], now: Instant) -> bool {
+        let targets: Vec<SliderTarget> = if self.content.levels {
+            std::iter::once(SliderTarget::Main)
+                .chain(self.content.visible_rows().iter().map(|r| r.target))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let before = self.meters.clone();
+        self.meters.retain(|(target, _)| targets.contains(target));
+        for target in targets {
+            let peak = peaks.iter().find(|(t, _)| *t == target).map_or(0.0, |(_, p)| *p);
+            let index = match self.meters.iter().position(|(t, _)| *t == target) {
+                Some(index) => index,
+                None => {
+                    self.meters.push((target, level::Meter::new(now)));
+                    self.meters.len() - 1
+                }
+            };
+            self.meters[index].1.step(level::fraction(peak), now);
+        }
+        let drawn = |meters: &[(SliderTarget, level::Meter)]| -> Vec<(SliderTarget, f32, f32)> {
+            meters.iter().filter(|(_, m)| !m.silent()).map(|(t, m)| (*t, m.shown, m.peak)).collect()
+        };
+        drawn(&before) != drawn(&self.meters)
+    }
+
+    /// Where the live levels are drawn (panel coordinates): the sliders of the rows that
+    /// show one, cut to the visible part of the list. A frame in which only the levels
+    /// moved repaints these alone. Empty while the height changes.
+    pub fn level_rects(&self) -> Vec<Rect> {
+        if !self.content.levels || self.ghost.is_some() {
+            return Vec::new();
+        }
+        let clip = self.middle_clip();
+        std::iter::once(&self.content.main)
+            .chain(self.content.visible_rows())
+            .filter(|row| row.enabled)
+            .filter_map(|row| {
+                let node = self.layout.node(NodeKey::Slider(row.target))?;
+                let rect = self.placed(node.block, node.rect);
+                if node.block != Block::Middle {
+                    return Some(rect);
+                }
+                let top = rect.y.max(clip.y);
+                let bottom = rect.bottom().min(clip.bottom());
+                (bottom > top).then(|| Rect::new(rect.x, top, rect.width, bottom - top))
+            })
+            .collect()
+    }
+
+    /// Paints what lies in [`level_rects`](Self::level_rects): the panel background and
+    /// the sliders. Run clipped to those rectangles over the last frame, it gives the same
+    /// pixels as [`paint`](Self::paint) there.
+    pub fn paint_levels(&self, canvas: &mut Canvas<'_>, theme: &Theme) {
+        paint::paint_sliders(self, canvas, theme);
+    }
+
+    /// The level drawn in the slider of `target`, if any: shares of the track for the
+    /// level and for the mark of the highest level.
+    fn meter(&self, target: SliderTarget) -> Option<(f32, f32)> {
+        if !self.content.levels {
+            return None;
+        }
+        let (_, meter) = self.meters.iter().find(|(t, _)| *t == target)?;
+        (!meter.silent()).then_some((meter.shown, meter.peak))
     }
 
     /// Whether a slider is being dragged.
