@@ -1,5 +1,6 @@
 //! Icons: glyphs of the Windows 11 icon font (Segoe Fluent Icons), the font Windows
-//! draws its own volume icon and menus with.
+//! draws its own volume icon and menus with. Every code also exists in Windows 10's icon
+//! font (Segoe MDL2 Assets), used where Windows 11's is not installed (NFR-06).
 
 /// An icon of the design system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -111,6 +112,62 @@ pub enum Icon {
 }
 
 impl Icon {
+    /// Every icon, once.
+    pub const ALL: [Icon; 52] = [
+        Icon::VolumeMute,
+        Icon::Volume0,
+        Icon::Volume1,
+        Icon::Volume2,
+        Icon::Volume3,
+        Icon::SoundSettings,
+        Icon::Mixer,
+        Icon::SoundPanel,
+        Icon::Settings,
+        Icon::Quit,
+        Icon::Microphone,
+        Icon::MicrophoneMuted,
+        Icon::Calls,
+        Icon::ChevronDown,
+        Icon::ChevronUp,
+        Icon::App,
+        Icon::SystemSounds,
+        Icon::Devices,
+        Icon::Info,
+        Icon::Power,
+        Icon::Language,
+        Icon::Mouse,
+        Icon::Speaker,
+        Icon::Taskbar,
+        Icon::Folder,
+        Icon::Document,
+        Icon::Grip,
+        Icon::Edit,
+        Icon::Shown,
+        Icon::Hidden,
+        Icon::Delete,
+        Icon::Notification,
+        Icon::PanelHeight,
+        Icon::IconSize,
+        Icon::Home,
+        Icon::Globe,
+        Icon::Ethernet,
+        Icon::Lock,
+        Icon::Contact,
+        Icon::Key,
+        Icon::Pc,
+        Icon::Tag,
+        Icon::NoticeBackground,
+        Icon::NoticeInfo,
+        Icon::NoticeSuccess,
+        Icon::NoticeWarning,
+        Icon::NoticeError,
+        Icon::Update,
+        Icon::Download,
+        Icon::Close,
+        Icon::Preview,
+        Icon::Equalizer,
+    ];
+
     /// The glyph in the Windows icon font.
     pub fn glyph(self) -> char {
         // Every code is a valid scalar value of the private use area (tested below).
@@ -211,61 +268,7 @@ mod tests {
 
     #[test]
     fn every_icon_is_a_private_use_glyph() {
-        let all = [
-            Icon::VolumeMute,
-            Icon::Volume0,
-            Icon::Volume1,
-            Icon::Volume2,
-            Icon::Volume3,
-            Icon::SoundSettings,
-            Icon::Mixer,
-            Icon::SoundPanel,
-            Icon::Settings,
-            Icon::Quit,
-            Icon::Microphone,
-            Icon::MicrophoneMuted,
-            Icon::Calls,
-            Icon::ChevronDown,
-            Icon::ChevronUp,
-            Icon::App,
-            Icon::SystemSounds,
-            Icon::Devices,
-            Icon::Info,
-            Icon::Power,
-            Icon::Language,
-            Icon::Mouse,
-            Icon::Speaker,
-            Icon::Taskbar,
-            Icon::Folder,
-            Icon::Document,
-            Icon::Grip,
-            Icon::Edit,
-            Icon::Shown,
-            Icon::Hidden,
-            Icon::Delete,
-            Icon::Notification,
-            Icon::PanelHeight,
-            Icon::IconSize,
-            Icon::Home,
-            Icon::Globe,
-            Icon::Ethernet,
-            Icon::Lock,
-            Icon::Contact,
-            Icon::Key,
-            Icon::Pc,
-            Icon::Tag,
-            Icon::NoticeBackground,
-            Icon::NoticeInfo,
-            Icon::NoticeSuccess,
-            Icon::NoticeWarning,
-            Icon::NoticeError,
-            Icon::Update,
-            Icon::Download,
-            Icon::Close,
-            Icon::Preview,
-            Icon::Equalizer,
-        ];
-        for icon in all {
+        for icon in Icon::ALL {
             let code = u32::from(icon.glyph());
             assert!((0xE000..=0xF8FF).contains(&code), "{icon:?}");
         }

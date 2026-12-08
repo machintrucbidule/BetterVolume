@@ -62,7 +62,7 @@ pub use canvas::{Canvas, Gradient, TextAlign};
 pub use surface::WindowSurface;
 
 use crate::path::{Path, Segment};
-use crate::tokens::typography::{TextStyle, ICON_FAMILY, TEXT_FAMILY};
+use crate::tokens::typography::{TextStyle, ICON_FAMILY, ICON_FAMILY_FALLBACK, TEXT_FAMILY};
 use crate::Size;
 use windows_numerics::Vector2;
 
@@ -162,6 +162,8 @@ pub struct Graphics {
     gpu: OnceCell<Gpu>,
     round_stroke: OnceCell<ID2D1StrokeStyle>,
     formats: RefCell<Vec<(FormatKey, IDWriteTextFormat)>>,
+    /// The icon font of this system (looked up once, on the first icon).
+    icon_family: OnceCell<&'static str>,
     /// Locale name of the texts (empty: none); it picks the fonts of Asian scripts.
     text_locale: RefCell<HSTRING>,
     // Dropped last: COM must outlive every object above.
@@ -189,6 +191,7 @@ impl Graphics {
             gpu: OnceCell::new(),
             round_stroke: OnceCell::new(),
             formats: RefCell::new(Vec::new()),
+            icon_family: OnceCell::new(),
             text_locale: RefCell::new(HSTRING::new()),
             _apartment: apartment,
         })
@@ -293,6 +296,26 @@ impl Graphics {
         }
     }
 
+    /// The icon font installed on this system: Windows 11's, or Windows 10's when only that
+    /// one is there (without it, every icon would be drawn as an empty box).
+    pub fn icon_family(&self) -> &'static str {
+        self.icon_family.get_or_init(|| choose_icon_family(|name| self.has_font_family(name)))
+    }
+
+    /// Whether the system has a font family of this name. `None` when DirectWrite cannot
+    /// tell.
+    fn has_font_family(&self, name: &str) -> Option<bool> {
+        let mut collection = None;
+        let mut index = 0;
+        let mut exists = windows::core::BOOL(0);
+        // SAFETY: the out-pointers are valid locals; the name outlives the call.
+        unsafe {
+            self.dwrite.GetSystemFontCollection(&mut collection, false).ok()?;
+            collection?.FindFamilyName(&HSTRING::from(name), &mut index, &mut exists).ok()?;
+        }
+        Some(exists.as_bool())
+    }
+
     /// The icon-font format for glyphs of `size` DIPs, centred in their box.
     pub(crate) fn icon_format(&self, size: f32) -> Result<IDWriteTextFormat, GraphicsError> {
         self.format(FormatKey { icon: true, size, weight: 400 })
@@ -302,7 +325,7 @@ impl Graphics {
         if let Some((_, format)) = self.formats.borrow().iter().find(|(k, _)| *k == key) {
             return Ok(format.clone());
         }
-        let family = HSTRING::from(if key.icon { ICON_FAMILY } else { TEXT_FAMILY });
+        let family = HSTRING::from(if key.icon { self.icon_family() } else { TEXT_FAMILY });
         // SAFETY: the strings outlive the call; the values are valid enumerations.
         let format = unsafe {
             self.dwrite.CreateTextFormat(
@@ -591,11 +614,117 @@ impl Graphics {
     }
 }
 
+/// The icon font to use, given whether the system has a font family (`None`: unknown).
+/// Windows 11's font unless it is missing and Windows 10's is there; when nothing can be
+/// told, Windows 11's (the supported system).
+fn choose_icon_family(has: impl Fn(&str) -> Option<bool>) -> &'static str {
+    if has(ICON_FAMILY) == Some(false) && has(ICON_FAMILY_FALLBACK) == Some(true) {
+        ICON_FAMILY_FALLBACK
+    } else {
+        ICON_FAMILY
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::icons::Icon;
     use crate::tokens::typography::BODY;
     use crate::{Color, Rect};
+
+    /// Whether the system font `family` has a glyph for `code`; `None` when the font is
+    /// not installed.
+    fn font_has(gfx: &Graphics, family: &str, code: u32) -> Option<bool> {
+        let mut collection = None;
+        let mut index = 0;
+        let mut exists = windows::core::BOOL(0);
+        // SAFETY: valid out-pointers and a name that outlives the call.
+        unsafe {
+            gfx.dwrite.GetSystemFontCollection(&mut collection, false).ok()?;
+            let collection = collection?;
+            collection.FindFamilyName(&HSTRING::from(family), &mut index, &mut exists).ok()?;
+            if !exists.as_bool() {
+                return None;
+            }
+            let font = collection
+                .GetFontFamily(index)
+                .and_then(|f| {
+                    f.GetFirstMatchingFont(
+                        DWRITE_FONT_WEIGHT(400),
+                        DWRITE_FONT_STRETCH_NORMAL,
+                        DWRITE_FONT_STYLE_NORMAL,
+                    )
+                })
+                .ok()?;
+            Some(font.HasCharacter(code).ok()?.as_bool())
+        }
+    }
+
+    #[test]
+    fn windows_10_s_icon_font_is_used_only_when_windows_11_s_is_missing() {
+        let system = |fluent: Option<bool>, mdl2: Option<bool>| {
+            choose_icon_family(move |name| if name == ICON_FAMILY { fluent } else { mdl2 })
+        };
+        // Windows 11.
+        assert_eq!(system(Some(true), Some(true)), ICON_FAMILY);
+        assert_eq!(system(Some(true), Some(false)), ICON_FAMILY);
+        // Windows 10.
+        assert_eq!(system(Some(false), Some(true)), ICON_FAMILY_FALLBACK);
+        // Nothing usable, or nothing known: Windows 11's, as before.
+        assert_eq!(system(Some(false), Some(false)), ICON_FAMILY);
+        assert_eq!(system(None, Some(true)), ICON_FAMILY);
+        assert_eq!(system(Some(false), None), ICON_FAMILY);
+    }
+
+    #[test]
+    fn every_icon_exists_in_each_installed_icon_font() {
+        let gfx = Graphics::new(DeviceKind::Software).expect("graphics");
+        // Windows 10's font ships with Windows 11 too: it is always checked.
+        for icon in Icon::ALL {
+            let code = icon.code();
+            assert_eq!(
+                font_has(&gfx, ICON_FAMILY_FALLBACK, code),
+                Some(true),
+                "{icon:?} in {ICON_FAMILY_FALLBACK} (None: the font is not installed)"
+            );
+            if let Some(found) = font_has(&gfx, ICON_FAMILY, code) {
+                assert!(found, "{icon:?} in {ICON_FAMILY}");
+            }
+        }
+        // The family chosen here is the one installed.
+        let chosen = gfx.icon_family();
+        let expected = match font_has(&gfx, ICON_FAMILY, 0xE713) {
+            Some(_) => ICON_FAMILY,
+            None => ICON_FAMILY_FALLBACK,
+        };
+        assert_eq!(chosen, expected);
+    }
+
+    #[test]
+    fn icons_drawn_with_windows_10_s_font_are_its_own_glyphs() {
+        let draw_icon = |family: &'static str, glyph: char| {
+            let gfx = Graphics::new(DeviceKind::Software).expect("graphics");
+            assert!(gfx.icon_family.set(family).is_ok());
+            gfx.rasterize(32, 32, 1.0, 1.0, |c| {
+                c.clear(Color::rgb(0xFFFFFF));
+                c.glyph(glyph, 16.0, Rect::new(0.0, 0.0, 32.0, 32.0), Color::rgb(0x000000));
+            })
+            .expect("rasterize")
+        };
+        let blank = draw_icon(ICON_FAMILY_FALLBACK, ' ');
+        let mut drawings = Vec::new();
+        for icon in [Icon::Volume3, Icon::Settings, Icon::Language, Icon::NoticeBackground] {
+            let drawing = draw_icon(ICON_FAMILY_FALLBACK, icon.glyph());
+            assert_ne!(drawing, blank, "{icon:?} draws something");
+            drawings.push(drawing);
+        }
+        // Different icons, different drawings: not the same "missing glyph" box each time.
+        for (i, a) in drawings.iter().enumerate() {
+            for b in &drawings[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+    }
 
     fn draw(gfx: &Graphics, text: &str) -> Pixels {
         gfx.rasterize(64, 32, 1.0, 1.0, |c| {

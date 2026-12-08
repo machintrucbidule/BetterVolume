@@ -437,9 +437,14 @@ and notifications" (FR-082, FR-055, FR-077).
 - **NFR-04** The design system is isolated: restyling does not touch feature code.
 - **NFR-05** The app survives without crashing: device removal during any operation, audio
   service restart, sleep/resume, display changes, Explorer restart (tray icon is restored).
+- **NFR-06** Where Windows 11's icon font (Segoe Fluent Icons) is not installed, as on
+  Windows 10, every icon is drawn with Windows 10's icon font (Segoe MDL2 Assets), which
+  has the same glyphs at the same codes: no icon is ever an empty box. This is the only
+  Windows 10 accommodation (see §13).
 
 ## 13. Out of scope for v1
 
 Global keyboard shortcuts · per-application volume in Home Assistant · routing individual
-applications to different devices · Windows 10 · right-to-left languages ·
-code signing · silent auto-update.
+applications to different devices · Windows 10 (beyond NFR-06: the app is neither
+designed nor tested for it) · right-to-left languages · code signing · silent
+auto-update.

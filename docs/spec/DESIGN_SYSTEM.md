@@ -15,7 +15,7 @@ easing. Restyling = changing this crate.
 | Colours | `theme.rs` (`Theme::shell`, `Theme::app`) | WinUI 3 Fluent theme resources, written in their `#AARRGGBB` notation |
 | Metrics, type ramp | `tokens.rs` | WinUI 3 control templates (menu, flyout) |
 | Motion | `motion.rs` | Windows 11 easing curves (decelerate 0,0,0,1; accelerate 1,0,1,1) |
-| Icons | `icons.rs` (glyphs), `controls/tray.rs` (tray badges), `controls/device_icon.rs` (catalogue) | Segoe Fluent Icons (the system's own font); own drawings in its style |
+| Icons | `icons.rs` (glyphs), `controls/tray.rs` (tray badges), `controls/device_icon.rs` (catalogue) | Segoe Fluent Icons (the system's own font), or Segoe MDL2 Assets where it is not installed (Windows 10, NFR-06; `tokens.rs` `ICON_FAMILY_FALLBACK`, chosen once by `Graphics::icon_family`); own drawings in its style |
 | Flyout controls | `controls/flyout/` (content, layout, painting, input, accessibility), `controls/tooltip.rs` | WinUI 3 control templates (slider, toggle button, selector bar), Windows 11 quick settings |
 | Accessibility | `access.rs` (tree), exposed by `bv-shell/src/uia.rs` | UI Automation control types and patterns |
 | Text fonts | `tokens.rs` (`TEXT_FAMILY`), `Graphics::set_text_locale` | Segoe UI Variable; characters it lacks come from Windows' font fallback chosen by the interface language (the Japanese fonts for Japanese, the Chinese ones for Chinese: the same characters are drawn differently) |

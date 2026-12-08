@@ -10,6 +10,9 @@ pub mod typography {
     pub const TEXT_FAMILY: &str = "Segoe UI Variable Text";
     /// Icon font shipped with Windows 11 (the system's own glyphs).
     pub const ICON_FAMILY: &str = "Segoe Fluent Icons";
+    /// Icon font of Windows 10, used when [`ICON_FAMILY`] is not installed: every glyph of
+    /// [`Icon`](crate::icons::Icon) has the same code there.
+    pub const ICON_FAMILY_FALLBACK: &str = "Segoe MDL2 Assets";
 
     /// A type ramp entry.
     #[derive(Clone, Copy, Debug, PartialEq)]
