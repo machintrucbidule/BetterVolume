@@ -439,8 +439,10 @@ and notifications" (FR-082, FR-055, FR-077).
   service restart, sleep/resume, display changes, Explorer restart (tray icon is restored).
 - **NFR-06** Where Windows 11's icon font (Segoe Fluent Icons) is not installed, as on
   Windows 10, every icon is drawn with Windows 10's icon font (Segoe MDL2 Assets), which
-  has the same glyphs at the same codes: no icon is ever an empty box. This is the only
-  Windows 10 accommodation (see §13).
+  has the same glyphs at the same codes, except the crossed-out eye (hidden application,
+  hidden Windows volume icon): that one is drawn as the open eye with a diagonal stroke,
+  like Windows 11's. No icon is ever an empty box. This is the only Windows 10
+  accommodation (see §13).
 
 ## 13. Out of scope for v1
 

@@ -1,6 +1,7 @@
 //! Icons: glyphs of the Windows 11 icon font (Segoe Fluent Icons), the font Windows
-//! draws its own volume icon and menus with. Every code also exists in Windows 10's icon
-//! font (Segoe MDL2 Assets), used where Windows 11's is not installed (NFR-06).
+//! draws its own volume icon and menus with. Windows 10's icon font (Segoe MDL2 Assets) is
+//! used where Windows 11's is not installed (NFR-06): it has every code too, except those
+//! of icons with a [`Icon::struck_stand_in`], drawn from another of its glyphs.
 
 /// An icon of the design system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -233,6 +234,30 @@ impl Icon {
     }
 }
 
+impl Icon {
+    /// The icon this one is drawn from, struck through, where the installed icon font
+    /// lacks its glyph: Windows 10's icon font has no crossed-out eye (NFR-06).
+    pub fn struck_stand_in(self) -> Option<Icon> {
+        match self {
+            Icon::Hidden => Some(Icon::Shown),
+            _ => None,
+        }
+    }
+}
+
+/// The stroke of a struck-through stand-in ([`Icon::struck_stand_in`]), in fractions of
+/// the glyph's square, measured on Windows 11's crossed-out eye.
+pub(crate) mod strike {
+    /// Where the diagonal stroke starts (both coordinates, from the top-left corner).
+    pub const FROM: f32 = 0.031;
+    /// Where it ends.
+    pub const TO: f32 = 0.969;
+    /// Its width (round ends).
+    pub const WIDTH: f32 = 0.0615;
+    /// Width of the band cleared along its upper-right side.
+    pub const GAP: f32 = 0.0728;
+}
+
 /// The pictures of the Windows 11 volume icon (FR-010). Which one a volume shows is the
 /// application's rule, not the design system's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -271,6 +296,16 @@ mod tests {
         for icon in Icon::ALL {
             let code = u32::from(icon.glyph());
             assert!((0xE000..=0xF8FF).contains(&code), "{icon:?}");
+        }
+    }
+
+    #[test]
+    fn a_stand_in_is_drawn_from_an_icon_without_a_stand_in() {
+        for icon in Icon::ALL {
+            if let Some(base) = icon.struck_stand_in() {
+                assert_ne!(base, icon);
+                assert_eq!(base.struck_stand_in(), None, "{icon:?}");
+            }
         }
     }
 }

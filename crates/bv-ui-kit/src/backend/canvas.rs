@@ -348,8 +348,91 @@ impl Canvas<'_> {
         self.keep(result);
     }
 
-    /// Draws a glyph of the Windows icon font, `size` DIPs, centred in `r`.
+    /// Draws a glyph of the Windows icon font, `size` DIPs, centred in `r`. A glyph the
+    /// installed font lacks is drawn as its stand-in struck through (NFR-06).
     pub fn glyph(&mut self, glyph: char, size: f32, r: Rect, c: Color) {
+        match self.graphics.icon_stand_in(glyph) {
+            Some(base) => self.struck_glyph(base, size, r, c),
+            None => self.font_glyph(glyph, size, r, c, self.exact),
+        }
+    }
+
+    /// Draws `base` struck through like Windows 11's crossed-out icons: a diagonal from
+    /// the top-left corner of the glyph's square to the bottom-right one, the glyph cleared
+    /// along its upper-right side. Drawn as one picture (the stroke does not darken the
+    /// glyph where they overlap).
+    fn struck_glyph(&mut self, base: char, size: f32, r: Rect, c: Color) {
+        use crate::icons::strike::{FROM, GAP, TO, WIDTH};
+        let centre = Point::new(r.x + r.width / 2.0, r.y + r.height / 2.0);
+        // A point of the glyph's square, in fractions of its side.
+        let at =
+            |u: f32, v: f32| Point::new(centre.x + (u - 0.5) * size, centre.y + (v - 0.5) * size);
+        // The diagonal is `u = v`; what is kept of the glyph is where `u - v` is below the
+        // stroke's half width or beyond the cleared band (`k` and `far`, in the same
+        // units), inside a square wider than the glyph.
+        let k = WIDTH / 2.0 * std::f32::consts::SQRT_2;
+        let far = (WIDTH / 2.0 + GAP) * std::f32::consts::SQRT_2;
+        let (lo, hi) = (-0.5, 1.5);
+        let mask = Path::new()
+            .move_to(at(lo, lo).x, at(lo, lo).y)
+            .line_to(at(k + lo, lo).x, at(k + lo, lo).y)
+            .line_to(at(hi, hi - k).x, at(hi, hi - k).y)
+            .line_to(at(hi, hi).x, at(hi, hi).y)
+            .line_to(at(lo, hi).x, at(lo, hi).y)
+            .close()
+            .move_to(at(far + lo, lo).x, at(far + lo, lo).y)
+            .line_to(at(hi, lo).x, at(hi, lo).y)
+            .line_to(at(hi, hi - far).x, at(hi, hi - far).y)
+            .close();
+        let stroke = Path::new()
+            .move_to(at(FROM, FROM).x, at(FROM, FROM).y)
+            .line_to(at(TO, TO).x, at(TO, TO).y);
+        let opaque = c.with_alpha(1.0);
+        self.with_opacity(c.a, |canvas| {
+            match canvas.graphics.geometry(&mask) {
+                Ok(mask) => canvas.masked(&mask, |canvas| {
+                    // Placed exactly, as the stroke is: snapping would move the glyph alone.
+                    canvas.font_glyph(base, size, r, opaque, true);
+                }),
+                Err(error) => canvas.keep(Err(error)),
+            }
+            canvas.stroke_path(&stroke, WIDTH * size, opaque);
+        });
+    }
+
+    /// Runs `draw` with drawing limited to the inside of `mask`.
+    fn masked(
+        &mut self,
+        mask: &windows::Win32::Graphics::Direct2D::ID2D1PathGeometry,
+        draw: impl FnOnce(&mut Self),
+    ) {
+        let mask: windows::Win32::Graphics::Direct2D::ID2D1Geometry = (**mask).clone();
+        let parameters = D2D1_LAYER_PARAMETERS {
+            contentBounds: D2D_RECT_F {
+                left: f32::MIN,
+                top: f32::MIN,
+                right: f32::MAX,
+                bottom: f32::MAX,
+            },
+            geometricMask: ManuallyDrop::new(Some(mask)),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2::identity(),
+            opacity: 1.0,
+            opacityBrush: ManuallyDrop::new(None),
+            layerOptions: D2D1_LAYER_OPTIONS_NONE,
+        };
+        // SAFETY: plain call inside BeginDraw/EndDraw; the parameters outlive the call
+        // (Direct2D takes its own reference to the mask); popped below.
+        unsafe { self.target.PushLayer(&parameters, None) };
+        draw(self);
+        // SAFETY: pops the layer pushed above.
+        unsafe { self.target.PopLayer() };
+        // Releases our reference to the mask.
+        drop(ManuallyDrop::into_inner(parameters.geometricMask));
+    }
+
+    /// Draws a glyph of the icon font as it is; `exact`: not snapped to pixels.
+    fn font_glyph(&mut self, glyph: char, size: f32, r: Rect, c: Color, exact: bool) {
         let result = self.graphics.icon_format(size).map(|format| {
             let mut buffer = [0u16; 2];
             let wide = glyph.encode_utf16(&mut buffer);
@@ -361,7 +444,7 @@ impl Canvas<'_> {
                     &format,
                     &rect(r),
                     &brush,
-                    if self.exact {
+                    if exact {
                         D2D1_DRAW_TEXT_OPTIONS_NO_SNAP
                     } else {
                         D2D1_DRAW_TEXT_OPTIONS_NONE

@@ -61,6 +61,7 @@ use windows::Win32::System::Com::{
 pub use canvas::{Canvas, Gradient, TextAlign};
 pub use surface::WindowSurface;
 
+use crate::icons::Icon;
 use crate::path::{Path, Segment};
 use crate::tokens::typography::{TextStyle, ICON_FAMILY, ICON_FAMILY_FALLBACK, TEXT_FAMILY};
 use crate::Size;
@@ -164,6 +165,9 @@ pub struct Graphics {
     formats: RefCell<Vec<(FormatKey, IDWriteTextFormat)>>,
     /// The icon font of this system (looked up once, on the first icon).
     icon_family: OnceCell<&'static str>,
+    /// Glyphs that font lacks, each with the glyph drawn struck through instead (looked
+    /// up once, on the first icon).
+    icon_stand_ins: OnceCell<Vec<(char, char)>>,
     /// Locale name of the texts (empty: none); it picks the fonts of Asian scripts.
     text_locale: RefCell<HSTRING>,
     // Dropped last: COM must outlive every object above.
@@ -192,6 +196,7 @@ impl Graphics {
             round_stroke: OnceCell::new(),
             formats: RefCell::new(Vec::new()),
             icon_family: OnceCell::new(),
+            icon_stand_ins: OnceCell::new(),
             text_locale: RefCell::new(HSTRING::new()),
             _apartment: apartment,
         })
@@ -300,6 +305,50 @@ impl Graphics {
     /// one is there (without it, every icon would be drawn as an empty box).
     pub fn icon_family(&self) -> &'static str {
         self.icon_family.get_or_init(|| choose_icon_family(|name| self.has_font_family(name)))
+    }
+
+    /// The glyph to draw struck through in place of `glyph`, when the icon font lacks
+    /// `glyph` (Windows 10's has no crossed-out eye); `None` for every glyph it has.
+    pub(crate) fn icon_stand_in(&self, glyph: char) -> Option<char> {
+        let stand_ins = self.icon_stand_ins.get_or_init(|| {
+            let family = self.icon_family();
+            Icon::ALL
+                .into_iter()
+                .filter_map(|icon| Some((icon, icon.struck_stand_in()?)))
+                // Unknown (font not readable): drawn as it is, as before.
+                .filter(|(icon, _)| self.font_has(family, icon.code()) == Some(false))
+                .map(|(icon, base)| (icon.glyph(), base.glyph()))
+                .collect()
+        });
+        stand_ins.iter().find(|(missing, _)| *missing == glyph).map(|(_, base)| *base)
+    }
+
+    /// Whether the system font `family` has a glyph for `code`; `None` when the font is
+    /// not installed or DirectWrite cannot tell.
+    fn font_has(&self, family: &str, code: u32) -> Option<bool> {
+        let mut collection = None;
+        let mut index = 0;
+        let mut exists = windows::core::BOOL(0);
+        // SAFETY: valid out-pointers and a name that outlives the call.
+        unsafe {
+            self.dwrite.GetSystemFontCollection(&mut collection, false).ok()?;
+            let collection = collection?;
+            collection.FindFamilyName(&HSTRING::from(family), &mut index, &mut exists).ok()?;
+            if !exists.as_bool() {
+                return None;
+            }
+            let font = collection
+                .GetFontFamily(index)
+                .and_then(|f| {
+                    f.GetFirstMatchingFont(
+                        DWRITE_FONT_WEIGHT(400),
+                        DWRITE_FONT_STRETCH_NORMAL,
+                        DWRITE_FONT_STYLE_NORMAL,
+                    )
+                })
+                .ok()?;
+            Some(font.HasCharacter(code).ok()?.as_bool())
+        }
     }
 
     /// Whether the system has a font family of this name. `None` when DirectWrite cannot
@@ -628,36 +677,11 @@ fn choose_icon_family(has: impl Fn(&str) -> Option<bool>) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::icons::Icon;
     use crate::tokens::typography::BODY;
     use crate::{Color, Rect};
 
-    /// Whether the system font `family` has a glyph for `code`; `None` when the font is
-    /// not installed.
     fn font_has(gfx: &Graphics, family: &str, code: u32) -> Option<bool> {
-        let mut collection = None;
-        let mut index = 0;
-        let mut exists = windows::core::BOOL(0);
-        // SAFETY: valid out-pointers and a name that outlives the call.
-        unsafe {
-            gfx.dwrite.GetSystemFontCollection(&mut collection, false).ok()?;
-            let collection = collection?;
-            collection.FindFamilyName(&HSTRING::from(family), &mut index, &mut exists).ok()?;
-            if !exists.as_bool() {
-                return None;
-            }
-            let font = collection
-                .GetFontFamily(index)
-                .and_then(|f| {
-                    f.GetFirstMatchingFont(
-                        DWRITE_FONT_WEIGHT(400),
-                        DWRITE_FONT_STRETCH_NORMAL,
-                        DWRITE_FONT_STYLE_NORMAL,
-                    )
-                })
-                .ok()?;
-            Some(font.HasCharacter(code).ok()?.as_bool())
-        }
+        gfx.font_has(family, code)
     }
 
     #[test]
@@ -679,18 +703,22 @@ mod tests {
     #[test]
     fn every_icon_exists_in_each_installed_icon_font() {
         let gfx = Graphics::new(DeviceKind::Software).expect("graphics");
-        // Windows 10's font ships with Windows 11 too: it is always checked.
+        // Windows 10's font ships with Windows 11 too: it is always checked. Its copy on
+        // Windows 11 is newer: an icon Windows 10's lacks has a stand-in, drawn from an
+        // icon it has (Microsoft's list of that font's glyphs has no crossed-out eye).
         for icon in Icon::ALL {
             let code = icon.code();
+            let drawn = icon.struck_stand_in().unwrap_or(icon);
             assert_eq!(
-                font_has(&gfx, ICON_FAMILY_FALLBACK, code),
+                font_has(&gfx, ICON_FAMILY_FALLBACK, drawn.code()),
                 Some(true),
-                "{icon:?} in {ICON_FAMILY_FALLBACK} (None: the font is not installed)"
+                "{drawn:?} in {ICON_FAMILY_FALLBACK} (None: the font is not installed)"
             );
             if let Some(found) = font_has(&gfx, ICON_FAMILY, code) {
                 assert!(found, "{icon:?} in {ICON_FAMILY}");
             }
         }
+        assert_eq!(Icon::Hidden.struck_stand_in(), Some(Icon::Shown));
         // The family chosen here is the one installed.
         let chosen = gfx.icon_family();
         let expected = match font_has(&gfx, ICON_FAMILY, 0xE713) {
@@ -724,6 +752,90 @@ mod tests {
                 assert_ne!(a, b);
             }
         }
+    }
+
+    /// Ink of each pixel (0 = white, 255 = black) of `glyph` drawn in black, `size` DIPs,
+    /// with the icon font `family`; `struck`: its stand-ins forced as on Windows 10;
+    /// `scale`: drawn `scale` times smaller inside a drawing scaled up as much.
+    fn ink(family: &'static str, glyph: char, size: f32, struck: bool, scale: f32) -> Vec<i32> {
+        let gfx = Graphics::new(DeviceKind::Software).expect("graphics");
+        assert!(gfx.icon_family.set(family).is_ok());
+        let stand_ins =
+            if struck { vec![(Icon::Hidden.glyph(), Icon::Shown.glyph())] } else { Vec::new() };
+        assert!(gfx.icon_stand_ins.set(stand_ins).is_ok());
+        let side = (size * 1.5) as u32;
+        let pixels = gfx
+            .rasterize(side, side, 1.0, 1.0, |c| {
+                c.clear(Color::rgb(0xFFFFFF));
+                let inner = side as f32 / scale;
+                c.placed(crate::Point::new(0.0, 0.0), scale, |c| {
+                    let r = Rect::new(0.0, 0.0, inner, inner);
+                    c.glyph(glyph, size / scale, r, Color::rgb(0x000000));
+                });
+            })
+            .expect("rasterize");
+        pixels.data.chunks(4).map(|p| 255 - i32::from(p[1])).collect()
+    }
+
+    /// Share of the ink of `a` that `b` does not have at the same place, or has extra.
+    fn mismatch(a: &[i32], b: &[i32]) -> f32 {
+        let total: i32 = a.iter().sum();
+        let differ: i32 = a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum();
+        differ as f32 / total as f32
+    }
+
+    /// The ink of `drawing` away from both eyes: its stroke, where no eye is.
+    fn stroke(drawing: &[i32], eyes: [&[i32]; 2]) -> Vec<i32> {
+        let clear = |i: usize| eyes.iter().all(|eye| eye[i] == 0);
+        drawing.iter().enumerate().map(|(i, ink)| if clear(i) { *ink } else { 0 }).collect()
+    }
+
+    #[test]
+    fn the_crossed_out_eye_drawn_on_windows_10_has_windows_11_s_stroke() {
+        let hidden = Icon::Hidden.glyph();
+        let shown = Icon::Shown.glyph();
+        let gfx = Graphics::new(DeviceKind::Software).expect("graphics");
+        let windows_11 = font_has(&gfx, ICON_FAMILY, hidden.into()) == Some(true);
+        for size in [16.0, 20.0, 64.0] {
+            // Windows 10's open eye is what it is drawn from: the stroke changes it.
+            let drawn = ink(ICON_FAMILY_FALLBACK, hidden, size, true, 1.0);
+            let eye = ink(ICON_FAMILY_FALLBACK, shown, size, false, 1.0);
+            assert!(mismatch(&eye, &drawn) > 0.3, "struck through at {size}");
+            // Windows 11's stroke, where neither font's eye is, when its font is here to
+            // compare (the two fonts' eyes differ a little; the strokes must not).
+            if windows_11 {
+                let eye_11 = ink(ICON_FAMILY, shown, size, false, 1.0);
+                let eyes = [eye.as_slice(), eye_11.as_slice()];
+                let reference = stroke(&ink(ICON_FAMILY, hidden, size, false, 1.0), eyes);
+                let off = mismatch(&reference, &stroke(&drawn, eyes));
+                assert!(off < 0.15, "{off} of the stroke differs at {size}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_crossed_out_eye_scales_with_the_drawing_around_it() {
+        // Mask, glyph and stroke follow the same transform: drawn twice smaller in a
+        // drawing scaled twice, it is the same picture.
+        let hidden = Icon::Hidden.glyph();
+        let direct = ink(ICON_FAMILY_FALLBACK, hidden, 64.0, true, 1.0);
+        let scaled = ink(ICON_FAMILY_FALLBACK, hidden, 64.0, true, 2.0);
+        let off = mismatch(&direct, &scaled);
+        assert!(off < 0.1, "{off} of the ink differs");
+    }
+
+    #[test]
+    fn a_font_that_has_every_glyph_needs_no_stand_in() {
+        let gfx = Graphics::new(DeviceKind::Software).expect("graphics");
+        // The font chosen here (Windows 11's, or this system's copy of Windows 10's).
+        let family = gfx.icon_family();
+        for icon in Icon::ALL {
+            if gfx.font_has(family, icon.code()) == Some(true) {
+                assert_eq!(gfx.icon_stand_in(icon.glyph()), None, "{icon:?}");
+            }
+        }
+        // A glyph that is no icon is drawn as it is.
+        assert_eq!(gfx.icon_stand_in('a'), None);
     }
 
     fn draw(gfx: &Graphics, text: &str) -> Pixels {
