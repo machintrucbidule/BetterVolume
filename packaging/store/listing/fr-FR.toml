@@ -20,6 +20,7 @@ Vous utilisez déjà BetterVolume téléchargé depuis sa page de projet ? À so
 
 features = [
     "Changez de périphérique de sortie en un clic : pour le multimédia, les appels, ou les deux",
+    "Raccourcis clavier : Win+Alt+V ouvre le panneau depuis n’importe où, et chaque périphérique peut avoir son propre raccourci",
     "Volume de chaque application qui joue du son, volume général et coupure du son",
     "Vue microphone : périphérique d’entrée, niveau et coupure",
     "Niveau du son en direct sur les curseurs (en option) : voyez d’un coup d’œil quelle application fait du bruit",

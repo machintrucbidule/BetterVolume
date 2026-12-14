@@ -20,6 +20,7 @@ Używasz już BetterVolume pobranego ze strony projektu? Przy pierwszym uruchomi
 
 features = [
     "Zmiana urządzenia wyjściowego jednym kliknięciem: dla multimediów, połączeń lub obu",
+    "Skróty klawiaturowe: Win+Alt+V otwiera panel z dowolnego miejsca, a każde urządzenie może mieć własny skrót",
     "Głośność każdej aplikacji odtwarzającej dźwięk, głośność główna i wyciszenie",
     "Widok mikrofonu: urządzenie wejściowe, poziom i wyciszenie",
     "Poziom dźwięku na żywo na suwakach (opcjonalnie): od razu widać, która aplikacja gra",

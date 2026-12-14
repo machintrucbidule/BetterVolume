@@ -20,6 +20,7 @@ BetterVolume es gratuito, de código abierto y no envía nada sobre ti: su únic
 
 features = [
     "Cambia de dispositivo de salida con un clic: para multimedia, para llamadas o para ambos",
+    "Métodos abreviados: Win+Alt+V abre el panel desde cualquier lugar, y cada dispositivo puede tener el suyo",
     "Volumen de cada aplicación que reproduce sonido, volumen general y silencio",
     "Vista del micrófono: dispositivo de entrada, nivel y silencio",
     "Nivel de sonido en directo en los controles deslizantes (opcional): vea de un vistazo qué aplicación suena",

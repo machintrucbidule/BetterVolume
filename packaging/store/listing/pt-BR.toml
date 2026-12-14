@@ -20,6 +20,7 @@ Já usa o BetterVolume baixado da página do projeto? Na primeira inicializaçã
 
 features = [
     "Troque o dispositivo de saída com um clique: para mídia, para chamadas ou para ambos",
+    "Atalhos de teclado: Win+Alt+V abre o painel de qualquer lugar, e cada dispositivo pode ter seu próprio atalho",
     "Volume de cada aplicativo que reproduz som, volume geral e mudo",
     "Visualização do microfone: dispositivo de entrada, nível e mudo",
     "Nível de som em tempo real nos controles deslizantes (opcional): veja de relance qual aplicativo está tocando",

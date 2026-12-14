@@ -20,6 +20,7 @@ Usi già BetterVolume scaricato dalla pagina del progetto? Al primo avvio la ver
 
 features = [
     "Cambia il dispositivo di output con un clic: per i contenuti multimediali, per le chiamate o per entrambi",
+    "Scelte rapide da tastiera: Win+Alt+V apre il pannello da qualsiasi punto e ogni dispositivo può avere la sua",
     "Volume di ogni app che riproduce audio, volume generale e disattivazione audio",
     "Vista del microfono: dispositivo di input, livello e disattivazione",
     "Livello audio in tempo reale sui dispositivi di scorrimento (facoltativo): vedi a colpo d'occhio quale app sta suonando",

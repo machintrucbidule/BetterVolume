@@ -22,6 +22,7 @@ Already using BetterVolume downloaded from its project page? At its first start,
 
 features = [
     "Switch the output device in one click: for media, for calls, or both",
+    "Keyboard shortcuts: Win+Alt+V opens the panel from anywhere, and each device can have its own shortcut",
     "Volume of each application playing sound, master volume and mute",
     "Microphone view: input device, level and mute",
     "Live sound level on the sliders (optional): see at a glance which application is making noise",

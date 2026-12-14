@@ -20,6 +20,7 @@ Gebruik je BetterVolume al, gedownload van de projectpagina? Bij de eerste start
 
 features = [
     "Wissel met één klik van uitvoerapparaat: voor media, voor gesprekken of voor allebei",
+    "Sneltoetsen: Win+Alt+V opent het paneel vanaf elke plek, en elk apparaat kan een eigen sneltoets krijgen",
     "Volume van elke app die geluid afspeelt, hoofdvolume en dempen",
     "Microfoonweergave: invoerapparaat, niveau en dempen",
     "Live geluidsniveau op de schuifregelaars (optioneel): zie in één oogopslag welke app geluid maakt",
