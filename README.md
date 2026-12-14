@@ -47,6 +47,9 @@ Home Assistant.
   mute, microphone and media buttons, updated live in both directions. Your automations
   can then, for example, switch the sound to the TV when it turns on, raise the volume
   while the robot vacuum runs, or lower it when someone rings at the door.
+- **Keyboard shortcuts.** Win+Alt+V opens the panel from anywhere, even in a game in
+  full screen (borderless or windowed). Choose another combination, or give each device
+  its own shortcut to switch to it without opening anything.
 - **Can replace the Windows volume icon** (optional, off by default, see below).
 - **Light.** A few megabytes of memory (about 3 MB just started, about 6 to 8 MB once
   the panel has been used; [details](#memory)), and practically no processor time while
@@ -123,6 +126,12 @@ the program is built from this repository by the
 Click the BetterVolume icon next to the clock to open the panel. If you do not see it,
 it may be behind the **^** arrow of the taskbar; BetterVolume asks Windows to show it
 directly on the taskbar the first time it starts.
+
+Win+Alt+V opens and closes the panel too, from anywhere (changeable on the General page
+of the settings). A game in exclusive full-screen mode lets no window appear over it:
+there, use its borderless or windowed full-screen mode. On the Devices page, the keyboard
+button of a device gives it its own shortcut, which switches to it directly, also inside
+such a game.
 
 The settings open from the gear button of the panel or from the right-click menu.
 

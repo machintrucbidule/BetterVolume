@@ -63,7 +63,7 @@ use bv_shell::{Event, MenuLine, Shell, ShellConfig, SingleInstance, SystemPage, 
 use bv_ui_kit::icons::Icon;
 
 use crate::app::ha::{Farewell, MqttLink, Platform};
-use crate::app::{App, FlyoutEffect, SettingsEffect, UpdateEffect};
+use crate::app::{App, FlyoutEffect, HotkeyEffect, SettingsEffect, UpdateEffect};
 use crate::store::{Loaded, Store};
 use bv_core::package::Kind;
 
@@ -115,6 +115,20 @@ fn refresh_flyout(shell: &Shell, app: &App<Engine>) {
 fn show_volume(shell: &Shell, app: &App<Engine>) {
     if let Some(content) = app.volume_bubble(shell.flyout_visible()) {
         shell.show_bubble(content);
+    }
+}
+
+/// Hands the shortcuts to the shell when they changed (FR-140 to FR-142), and the
+/// ones Windows refused back to the application (the settings window says so).
+fn sync_hotkeys(shell: &Shell, app: &mut App<Engine>, held: &mut Vec<bv_shell::Hotkey>) {
+    let now = app.hotkeys();
+    if now != *held {
+        shell.set_hotkeys(now.clone());
+        *held = now;
+    }
+    // Also when unchanged: closing the shortcut dialog registered them all again.
+    if app.set_hotkey_failures(shell.failed_hotkeys()) {
+        refresh_settings(shell, app);
     }
 }
 
@@ -416,6 +430,9 @@ fn main() -> ExitCode {
             // No loader runs, so the copies left from earlier loads are removed here.
             bv_shell::remove_unused_helper_copies(&helper_folder());
         }
+        // FR-140, FR-141: the shortcuts are held with Windows from the start.
+        let mut hotkeys = Vec::new();
+        sync_hotkeys(shell, &mut app, &mut hotkeys);
         let mut tooltip = app.tooltip();
         shell.set_tooltip(&tooltip);
         shell.set_tray_icon(app.tray_icon());
@@ -497,6 +514,23 @@ fn main() -> ExitCode {
                     // Applications seen by the opening flyout join the Applications page.
                     refresh_settings(shell, &app);
                 }
+                // FR-140, FR-141: a shortcut was pressed.
+                Event::Hotkey(target) => match app.hotkey_pressed(&target) {
+                    HotkeyEffect::TogglePanel => {
+                        shell.toggle_flyout_from_shortcut(|| {
+                            app.flyout_opening();
+                            app.flyout_content()
+                        });
+                        refresh_settings(shell, &app);
+                    }
+                    HotkeyEffect::Refresh => {
+                        refresh_tray(shell, &app);
+                        refresh_flyout(shell, &app);
+                        refresh_settings(shell, &app);
+                    }
+                    HotkeyEffect::Bubble(content) => shell.show_bubble(content),
+                    HotkeyEffect::Nothing => {}
+                },
                 // The installer or the uninstaller needs the files.
                 Event::ExitRequested => quit(shell, &mut app, &mut store),
                 Event::ActivateRequested => {
@@ -560,6 +594,8 @@ fn main() -> ExitCode {
                         }
                         SettingsEffect::HideVolumeIcon(on) => hide_volume_icon(shell, on, true),
                     }
+                    // A shortcut changed, or microphone management (its shortcuts rest).
+                    sync_hotkeys(shell, &mut app, &mut hotkeys);
                     // Every setting applies at once, everywhere (FR-070, FR-075).
                     refresh_tray(shell, &app);
                     refresh_flyout(shell, &app);

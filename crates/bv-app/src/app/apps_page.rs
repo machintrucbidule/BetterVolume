@@ -83,6 +83,7 @@ impl<E: AudioEngine> App<E> {
                         hidden: entry.hidden,
                         renamable: false,
                         forgettable: true,
+                        shortcut: None,
                     }
                 }
                 None => DeviceRow {
@@ -94,6 +95,7 @@ impl<E: AudioEngine> App<E> {
                     hidden: entry.hidden,
                     renamable: false,
                     forgettable: false,
+                    shortcut: None,
                 },
             };
             blocks.push(Block::Device(row));

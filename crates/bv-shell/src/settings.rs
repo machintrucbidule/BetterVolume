@@ -7,11 +7,13 @@
 
 use std::path::{Path, PathBuf};
 
+use bv_core::shortcut::{Modifiers as ShortcutModifiers, Shortcut};
 use bv_ui_kit::access::AccessAction;
 use bv_ui_kit::backend::{Graphics, WindowSurface};
 use bv_ui_kit::controls::flyout::{GraphicsMeasure, TextMeasure};
 use bv_ui_kit::controls::settings::{
     Block, Response, RowPicture, SettingsAction, SettingsContent, SettingsKey, SettingsView,
+    ShortcutCapture,
 };
 use bv_ui_kit::controls::tray::{self, TrayIcon};
 use bv_ui_kit::icons::VolumeLevel;
@@ -32,8 +34,8 @@ use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_BACK,
-    VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F4, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT,
-    VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F4, VK_HOME, VK_LEFT, VK_LWIN, VK_MENU,
+    VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowLongPtrW,
@@ -44,8 +46,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WA_INACTIVE, WINDOWPLACEMENT, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY,
     WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_KILLFOCUS,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETICON, WM_SIZE,
-    WM_SYSKEYDOWN, WNDCLASSW, WPF_RESTORETOMAXIMIZED, WS_EX_APPWINDOW, WS_EX_NOREDIRECTIONBITMAP,
-    WS_OVERLAPPEDWINDOW,
+    WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WPF_RESTORETOMAXIMIZED, WS_EX_APPWINDOW,
+    WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW,
 };
 
 use crate::appicon::IconCache;
@@ -413,6 +415,8 @@ impl Shell {
             // SAFETY: our own window; the buffer outlives the call (sends WM_SETTEXT).
             let _ = unsafe { SetWindowTextW(window, PCWSTR(text.as_ptr())) };
         }
+        // The content may have closed the shortcut dialog (its card or row went away).
+        self.suspend_hotkeys(self.settings_capturing());
         self.paint_settings();
         if let Some(window) = self.settings_window() {
             uia::structure_changed(window);
@@ -594,6 +598,18 @@ impl Shell {
                 return None;
             }
             WM_KILLFOCUS => self.with_settings(|view, _| view.focus_lost())?,
+            // The shortcut dialog reads every key (FR-142); Alt must not open the window
+            // menu nor beep meanwhile.
+            WM_SYSCHAR | WM_SYSKEYUP if self.settings_capturing() => return Some(LRESULT(0)),
+            WM_KEYDOWN | WM_SYSKEYDOWN if self.settings_capturing() => {
+                match capture_input(wparam.0 as u16, held_modifiers()) {
+                    CaptureInput::Key(key) => self.with_settings(|view, m| view.key(key, m))?,
+                    CaptureInput::Held { modifiers, key } => {
+                        let capture = self.read_capture(modifiers, key)?;
+                        self.with_settings(|view, _| view.shortcut_pressed(capture))?
+                    }
+                }
+            }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let alt = message == WM_SYSKEYDOWN;
                 let editing = self.settings_editing();
@@ -719,6 +735,33 @@ impl Shell {
         state.open.as_mut().map(|open| f(&mut open.view, &measure))
     }
 
+    /// Whether the shortcut dialog of the settings window is open (it reads every key).
+    fn settings_capturing(&self) -> bool {
+        self.settings_state
+            .try_borrow()
+            .ok()
+            .is_some_and(|s| s.open.as_ref().is_some_and(|o| o.view.shortcut_editing().is_some()))
+    }
+
+    /// What the shortcut dialog shows for these keys held: their caps, the shortcut they
+    /// make if complete and valid, and whether Windows or another program holds it.
+    fn read_capture(
+        &self,
+        modifiers: ShortcutModifiers,
+        key: Option<u16>,
+    ) -> Option<ShortcutCapture> {
+        let win = {
+            let state = self.settings_state.try_borrow().ok()?;
+            state.open.as_ref()?.view.content().shortcuts.win_key.clone()
+        };
+        let shortcut = key.map(|key| Shortcut { modifiers, key }).filter(Shortcut::valid);
+        Some(ShortcutCapture {
+            caps: crate::hotkeys::held_caps(modifiers, key, &win),
+            value: shortcut.map(|s| s.to_bits()),
+            taken: shortcut.is_some_and(|s| self.shortcut_taken(s)),
+        })
+    }
+
     /// Whether a device is being renamed in the settings window.
     fn settings_editing(&self) -> bool {
         self.settings_state
@@ -745,6 +788,8 @@ impl Shell {
 
     /// Carries out what the view asked for after an input.
     fn apply_settings_response(&self, window: HWND, response: Response, dispatch: &dyn Fn(Event)) {
+        // Before the action: a shortcut just saved is registered by the application.
+        self.suspend_hotkeys(self.settings_capturing());
         match response.capture {
             // SAFETY: our own window; the capture ends on release.
             Some(true) => unsafe {
@@ -790,6 +835,8 @@ impl Shell {
         let place = place_of(window);
         uia::disconnect(window);
         let old = self.settings_state.try_borrow_mut().ok().and_then(|mut s| s.open.take());
+        // A shortcut dialog closes with the window: our shortcuts act again.
+        self.suspend_hotkeys(false);
         // A window destroyed before it was ever placed (creation failed) has no place to
         // remember, and was never open.
         let shown = old.as_ref().is_some_and(|o| o.placed);
@@ -961,6 +1008,49 @@ fn modifiers() -> Modifiers {
             alt: GetKeyState(i32::from(VK_MENU.0)) < 0,
         }
     }
+}
+
+/// The modifiers held, the Windows keys included, as a shortcut counts them.
+fn held_modifiers() -> ShortcutModifiers {
+    // SAFETY: plain queries of the keyboard state of this thread.
+    unsafe {
+        let down = |vk: u16| GetKeyState(i32::from(vk)) < 0;
+        ShortcutModifiers {
+            win: down(VK_LWIN.0) || down(VK_RWIN.0),
+            ctrl: down(VK_CONTROL.0),
+            alt: down(VK_MENU.0),
+            shift: down(VK_SHIFT.0),
+        }
+    }
+}
+
+/// What a key pressed in the shortcut dialog is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaptureInput {
+    /// A key the dialog itself uses: Tab, Enter, Space, Escape and the left and right
+    /// arrows without Ctrl, Alt or Win.
+    Key(SettingsKey),
+    /// Keys of a combination: the modifiers held and the other key, if it is not one.
+    Held { modifiers: ShortcutModifiers, key: Option<u16> },
+}
+
+fn capture_input(key: u16, held: ShortcutModifiers) -> CaptureInput {
+    if !(held.win || held.ctrl || held.alt) {
+        let own = match key {
+            k if k == VK_TAB.0 => Some(SettingsKey::Tab { back: held.shift }),
+            k if k == VK_RETURN.0 => Some(SettingsKey::Enter),
+            k if k == VK_SPACE.0 => Some(SettingsKey::Space),
+            k if k == VK_ESCAPE.0 => Some(SettingsKey::Escape),
+            k if k == VK_LEFT.0 => Some(SettingsKey::Left { select: false }),
+            k if k == VK_RIGHT.0 => Some(SettingsKey::Right { select: false }),
+            _ => None,
+        };
+        if let Some(own) = own {
+            return CaptureInput::Key(own);
+        }
+    }
+    let key = (!Shortcut::is_modifier_key(key)).then_some(key);
+    CaptureInput::Held { modifiers: held, key }
 }
 
 /// What a key asks of the settings window.
@@ -1182,6 +1272,43 @@ fn resolve_icons(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_in_the_shortcut_dialog_are_read_as_combinations() {
+        let none = ShortcutModifiers::default();
+        let shift = ShortcutModifiers { shift: true, ..none };
+        let win_alt = ShortcutModifiers { win: true, alt: true, ..none };
+        // The dialog's own keys without Ctrl, Alt or Win.
+        assert_eq!(
+            capture_input(VK_TAB.0, none),
+            CaptureInput::Key(SettingsKey::Tab { back: false })
+        );
+        assert_eq!(
+            capture_input(VK_TAB.0, shift),
+            CaptureInput::Key(SettingsKey::Tab { back: true })
+        );
+        assert_eq!(capture_input(VK_ESCAPE.0, none), CaptureInput::Key(SettingsKey::Escape));
+        assert_eq!(capture_input(VK_RETURN.0, none), CaptureInput::Key(SettingsKey::Enter));
+        // With Win and Alt, the same keys are part of a combination.
+        assert_eq!(
+            capture_input(VK_TAB.0, win_alt),
+            CaptureInput::Held { modifiers: win_alt, key: Some(VK_TAB.0) }
+        );
+        assert_eq!(
+            capture_input(0x56, win_alt),
+            CaptureInput::Held { modifiers: win_alt, key: Some(0x56) }
+        );
+        // A modifier pressed: the modifiers held, no key yet.
+        assert_eq!(
+            capture_input(VK_LWIN.0, win_alt),
+            CaptureInput::Held { modifiers: win_alt, key: None }
+        );
+        // A letter alone: shown, but not a shortcut (no Ctrl, Alt or Win).
+        assert_eq!(
+            capture_input(0x41, shift),
+            CaptureInput::Held { modifiers: shift, key: Some(0x41) }
+        );
+    }
 
     #[test]
     fn keys_map_to_settings_inputs() {

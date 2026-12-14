@@ -57,6 +57,7 @@ pub(super) fn paint(
     }
     let modal = view.list.is_some()
         || view.confirm.is_some()
+        || view.shortcut.is_some()
         || view.dialog.is_some()
         || view.drag.is_some_and(|d| d.active);
     let state = |target: Target, enabled: bool| State {
@@ -231,7 +232,7 @@ pub(super) fn paint(
                             );
                         }
                     } else {
-                        paint_control(view, canvas, theme, &card.control, laid, s);
+                        paint_control(view, canvas, theme, measure, &card.control, laid, s);
                     }
                 }
                 Block::Notice(notice) => paint_notice(view, canvas, theme, notice, &state),
@@ -290,6 +291,7 @@ pub(super) fn paint(
 
     paint_list(view, canvas, theme);
     paint_confirm(view, canvas, theme, measure);
+    paint_shortcut_dialog(view, canvas, theme, measure);
     paint_dialog(view, canvas, theme, measure);
 }
 
@@ -518,6 +520,29 @@ fn paint_row(ctx: Ctx<'_>, canvas: &mut Canvas<'_>, row: &DeviceRow, laid: &RowL
         }
     }
 
+    if let (Some(shown), Some(button)) = (&row.shortcut, laid.shortcut) {
+        if let Some(caps) = laid.caps {
+            let at_caps = at(caps);
+            paint_caps(
+                canvas,
+                theme,
+                measure,
+                &shown.caps,
+                "",
+                at_caps,
+                true,
+                !shown.broken,
+                view.text_scale,
+            );
+        }
+        glyph_button(
+            canvas,
+            theme,
+            at(button),
+            Icon::Keyboard,
+            state(Target::Row(key, Part::Shortcut), true),
+        );
+    }
     if let Some(rename) = laid.rename {
         glyph_button(
             canvas,
@@ -930,6 +955,7 @@ fn paint_control(
     view: &SettingsView,
     canvas: &mut Canvas<'_>,
     theme: &Theme,
+    measure: &dyn TextMeasure,
     control: &CardControl,
     laid: &super::layout::CardLayout,
     s: State,
@@ -941,6 +967,23 @@ fn paint_control(
         CardControl::None | CardControl::TextField(_) => {}
         CardControl::Button { label, accent } => {
             push_button(canvas, theme, rect, label, *accent, s)
+        }
+        CardControl::Shortcut(shown) => {
+            let Some(button) = laid.edit_button.map(|r| layout.on_screen(r)) else { return };
+            let caps = Rect { width: (button.x - 8.0 - rect.x).max(0.0), ..rect };
+            let none = &view.content.shortcuts.none;
+            paint_caps(
+                canvas,
+                theme,
+                measure,
+                &shown.caps,
+                none,
+                caps,
+                false,
+                !shown.broken,
+                view.text_scale,
+            );
+            glyph_button(canvas, theme, button, Icon::Edit, s);
         }
         CardControl::Toggle { on, on_label, off_label } => {
             let (Some(switch), Some(label)) = (laid.switch, laid.switch_label) else { return };
@@ -1118,4 +1161,148 @@ fn paint_list(view: &SettingsView, canvas: &mut Canvas<'_>, theme: &Theme) {
             }
         }
     });
+}
+
+/// A row of key caps right-aligned in `area` (PowerToys shortcut control): accent fill
+/// and text on accent, or, for a combination that does not work or cannot be saved,
+/// the control fill and outline. Without caps, the `none` text in the secondary colour.
+#[allow(clippy::too_many_arguments)]
+fn paint_caps(
+    canvas: &mut Canvas<'_>,
+    theme: &Theme,
+    measure: &dyn TextMeasure,
+    caps: &[String],
+    none: &str,
+    area: Rect,
+    small: bool,
+    accent: bool,
+    text_scale: f32,
+) {
+    if caps.is_empty() {
+        canvas.text(none, BODY, area, TextAlign::Trailing, theme.text_secondary);
+        return;
+    }
+    let (rects, style) = super::layout::caps_rects(caps, area, small, measure, text_scale);
+    for (cap, rect) in caps.iter().zip(rects) {
+        if accent {
+            canvas.fill_rounded(rect, t::CONTROL_RADIUS, theme.accent_fill);
+            canvas.text(cap, style, rect, TextAlign::Center, theme.text_on_accent);
+        } else {
+            canvas.fill_rounded(rect, t::CONTROL_RADIUS, theme.controls.fill);
+            canvas.stroke_rounded(
+                rect.inset(0.5, 0.5),
+                t::CONTROL_RADIUS,
+                1.0,
+                theme.controls.stroke,
+            );
+            canvas.text(cap, style, rect, TextAlign::Center, theme.text_primary);
+        }
+    }
+}
+
+/// The shortcut dialog (FR-142), drawn like the confirmation of a forget button.
+fn paint_shortcut_dialog(
+    view: &SettingsView,
+    canvas: &mut Canvas<'_>,
+    theme: &Theme,
+    measure: &dyn TextMeasure,
+) {
+    let Some(dialog) = view.shortcut_geometry(measure) else { return };
+    let Some(edit) = view.shortcut.as_ref() else { return };
+    let Some(shown) = view.shortcut_shown(edit.key, edit.row) else { return };
+    let texts = &view.content.shortcuts;
+    let w = &theme.window;
+    let rect = dialog.rect;
+    canvas.fill_rounded(
+        Rect { y: rect.y + 1.0, ..rect }.inset(-1.0, 0.0),
+        t::LIST_RADIUS + 1.0,
+        w.popup_stroke,
+    );
+    canvas.fill_rounded(rect, t::LIST_RADIUS, theme.controls.solid);
+    canvas.stroke_rounded(rect.inset(0.5, 0.5), t::LIST_RADIUS, 1.0, w.popup_stroke);
+    let (title, title_lines) = dialog.title;
+    canvas.text_wrapped(
+        &shown.dialog_title,
+        BODY_STRONG,
+        title,
+        TextAlign::Leading,
+        title_lines,
+        theme.text_primary,
+    );
+    let (prompt, prompt_lines) = dialog.prompt;
+    canvas.text_wrapped(
+        &texts.prompt,
+        BODY,
+        prompt,
+        TextAlign::Leading,
+        prompt_lines,
+        theme.text_secondary,
+    );
+    // The keys: in a recessed area, centred.
+    canvas.fill_rounded(dialog.keys, t::CONTROL_RADIUS, theme.subtle_hover);
+    canvas.stroke_rounded(
+        dialog.keys.inset(0.5, 0.5),
+        t::CONTROL_RADIUS,
+        1.0,
+        theme.controls.stroke,
+    );
+    let (caps, accent) = view.shortcut_dialog_caps();
+    let width = super::layout::caps_size(&caps, &texts.none, false, measure, view.text_scale).width;
+    let centred = Rect { width: ((dialog.keys.width + width) / 2.0).round(), ..dialog.keys };
+    paint_caps(canvas, theme, measure, &caps, &texts.none, centred, false, accent, view.text_scale);
+    if let (Some(error), Some((bar, text, lines))) = (view.shortcut_error(), dialog.error) {
+        let index = super::content::Severity::Critical as usize;
+        canvas.fill_rounded(bar, t::CONTROL_RADIUS, w.notice_background[index]);
+        canvas.stroke_rounded(bar.inset(0.5, 0.5), t::CONTROL_RADIUS, 1.0, w.card_stroke);
+        let (size, _) = t::NOTICE_ICON;
+        let icon = Rect::new(bar.x + 8.0, text.y, size, size);
+        canvas.glyph(Icon::NoticeBackground.glyph(), size, icon, w.notice_icon[index]);
+        canvas.glyph(Icon::NoticeError.glyph(), size, icon, w.notice_glyph);
+        canvas.text_wrapped(error, CAPTION, text, TextAlign::Leading, lines, theme.text_primary);
+    }
+    for (target, label, rect, accent) in [
+        (Target::ShortcutSave, &texts.save, dialog.save, true),
+        (Target::ShortcutRemove, &texts.remove, dialog.remove, false),
+        (Target::ShortcutCancel, &texts.cancel, dialog.cancel, false),
+    ] {
+        let enabled = view.shortcut_usable(target);
+        let hot = enabled && view.hot == Some(target);
+        let pressed = hot && view.pressed == Some(target);
+        let (fill, text) = match (accent, enabled) {
+            (true, true) => (
+                if pressed {
+                    theme.controls.accent_pressed
+                } else if hot {
+                    theme.accent_fill_hover
+                } else {
+                    theme.accent_fill
+                },
+                theme.text_on_accent,
+            ),
+            (true, false) => (theme.controls.accent_disabled, theme.text_disabled),
+            (false, _) => (
+                if pressed {
+                    theme.controls.fill_pressed
+                } else if hot {
+                    theme.controls.fill_hover
+                } else {
+                    theme.controls.fill
+                },
+                if enabled { theme.text_primary } else { theme.text_disabled },
+            ),
+        };
+        canvas.fill_rounded(rect, t::CONTROL_RADIUS, fill);
+        if !(accent && enabled) {
+            canvas.stroke_rounded(
+                rect.inset(0.5, 0.5),
+                t::CONTROL_RADIUS,
+                1.0,
+                theme.controls.stroke,
+            );
+        }
+        canvas.text(label, BODY, rect, TextAlign::Center, text);
+        if view.keyboard && view.focus == Some(target) {
+            focus_ring(canvas, rect, t::CONTROL_RADIUS, theme);
+        }
+    }
 }

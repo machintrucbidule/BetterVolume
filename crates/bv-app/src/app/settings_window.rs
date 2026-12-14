@@ -17,6 +17,7 @@ use bv_core::settings::{
     FlyoutHeight, LiveLevels, SwitchScope, TrayIconLook, TrayIconSize, TrayIconStyle,
     WHEEL_STEP_MAX, WHEEL_STEP_MIN,
 };
+use bv_shell::HotkeyTarget;
 use bv_ui_kit::controls::device_icon::DeviceIcon;
 use bv_ui_kit::controls::settings::{
     Block, Card, CardControl, DeviceRow, DeviceTexts, NavEntry, PageKey, PictureCard, PictureGroup,
@@ -80,12 +81,14 @@ enum Setting {
     Licence,
     Project,
     Log,
-    /// FR-055 (last: the keys of the others stay as they were).
+    /// FR-055 (after the others: their keys stay as they were).
     LiveLevels,
+    /// FR-140.
+    PanelShortcut,
 }
 
 impl Setting {
-    const ALL: [Setting; 19] = [
+    const ALL: [Setting; 20] = [
         Setting::Autostart,
         Setting::Language,
         Setting::Microphones,
@@ -105,6 +108,7 @@ impl Setting {
         Setting::Project,
         Setting::Log,
         Setting::LiveLevels,
+        Setting::PanelShortcut,
     ];
 
     fn key(self) -> SettingKey {
@@ -275,6 +279,7 @@ impl<E: AudioEngine> App<E> {
             reveal: self
                 .volume_icon_notice(Setting::HideIconNotice.key())
                 .map(|_| Setting::HideIconNotice.key()),
+            shortcuts: self.shortcut_texts(),
         }
     }
 
@@ -349,6 +354,20 @@ impl<E: AudioEngine> App<E> {
                 } else {
                     Msg::SettingsDisconnected
                 });
+                // FR-141: its shortcut, said not to work when Windows refused it (FR-142).
+                let target = HotkeyTarget::Device(entry.id.clone());
+                let mut detail = self.language.format(
+                    Msg::SettingsDeviceDetail,
+                    &[("name", windows_name), ("state", &state)],
+                );
+                if entry.shortcut.is_some() && self.shortcut_broken(&target) {
+                    detail = format!("{detail} · {}", text(Msg::SettingsShortcutBroken));
+                }
+                let shortcut = self.shortcut_shown(
+                    entry.shortcut,
+                    &target,
+                    self.language.format(Msg::SettingsShortcutDeviceTitle, &[("name", &name)]),
+                );
                 blocks.push(Block::Device(DeviceRow {
                     key: key.0,
                     list: flow.index() as u32,
@@ -358,13 +377,11 @@ impl<E: AudioEngine> App<E> {
                         automatic,
                     },
                     name,
-                    detail: self.language.format(
-                        Msg::SettingsDeviceDetail,
-                        &[("name", windows_name), ("state", &state)],
-                    ),
+                    detail,
                     hidden: entry.hidden,
                     renamable: true,
                     forgettable: !connected,
+                    shortcut: Some(shortcut),
                 }));
             }
         }
@@ -512,6 +529,7 @@ impl<E: AudioEngine> App<E> {
                 self.toggle(g.volume_bubble),
             ),
             header(Msg::SettingsGroupFlyout),
+            self.panel_shortcut_card(),
             self.card(
                 Setting::FlyoutHeight,
                 Icon::PanelHeight,
@@ -535,6 +553,31 @@ impl<E: AudioEngine> App<E> {
             ),
         ]);
         blocks
+    }
+
+    /// The panel's shortcut (FR-140): its caps and an edit button; the description says
+    /// when Windows refused it (FR-142).
+    fn panel_shortcut_card(&self) -> Block {
+        let text = |msg| self.language.text(msg).to_owned();
+        let shortcut = self.settings.general.panel_shortcut;
+        // Said in place of the help, which every language punctuates its own way.
+        let description = if shortcut.is_some() && self.shortcut_broken(&HotkeyTarget::Panel) {
+            text(Msg::SettingsShortcutBroken)
+        } else {
+            text(Msg::SettingsPanelShortcutHelp)
+        };
+        Block::Card(Card {
+            key: Setting::PanelShortcut.key(),
+            icon: Some(Icon::Keyboard),
+            title: text(Msg::SettingsPanelShortcut),
+            description: Some(description),
+            control: CardControl::Shortcut(self.shortcut_shown(
+                shortcut,
+                &HotkeyTarget::Panel,
+                text(Msg::SettingsPanelShortcut),
+            )),
+            enabled: true,
+        })
     }
 
     /// The three choices of the tray icon side by side (FR-078, FR-083, FR-084): each
@@ -633,7 +676,7 @@ impl<E: AudioEngine> App<E> {
     }
 
     /// The general settings, for a change (marks them for saving).
-    fn general_mut(&mut self) -> &mut bv_core::settings::General {
+    pub(super) fn general_mut(&mut self) -> &mut bv_core::settings::General {
         self.dirty = true;
         &mut self.settings.general
     }
@@ -754,6 +797,13 @@ impl<E: AudioEngine> App<E> {
                     self.dirty |= devices::set_icon(known, &id, icon.map(DeviceIcon::id));
                 }
             }
+            SettingsAction::SetShortcut(key, value) => {
+                if Setting::from_key(key) == Some(Setting::PanelShortcut) {
+                    self.set_panel_shortcut(value);
+                } else if let Some((flow, id)) = self.device_of(key) {
+                    self.set_device_shortcut(flow, &id, value);
+                }
+            }
             SettingsAction::Forget(key) => {
                 if let Some((flow, id)) = self.device_of(key) {
                     let live = self.engine.devices(flow).to_vec();
@@ -829,7 +879,7 @@ fn device_keys(settings: &bv_core::settings::Settings) -> Vec<(SettingKey, Flow,
     keys
 }
 
-fn generic_icon(flow: Flow) -> DeviceIcon {
+pub(super) fn generic_icon(flow: Flow) -> DeviceIcon {
     match flow {
         Flow::Output => DeviceIcon::GenericOutput,
         Flow::Input => DeviceIcon::GenericInput,
@@ -937,6 +987,7 @@ mod tests {
                 "Wheel",
                 "VolumeBubble",
                 "# Panel and notifications",
+                "PanelShortcut",
                 "FlyoutHeight",
                 "LiveLevels",
                 "SwitchNotification",

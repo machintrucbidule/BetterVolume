@@ -148,6 +148,17 @@ impl Shell {
         }
     }
 
+    /// The panel shortcut (FR-140): opens the flyout with the content `content` returns
+    /// if it is closed, closes it if it is open. Windows lets the process that received
+    /// the shortcut take the foreground, so the flyout gets the focus as from a click.
+    pub fn toggle_flyout_from_shortcut(&self, content: impl FnOnce() -> FlyoutContent) {
+        if self.flyout_visible() {
+            self.hide_flyout();
+        } else {
+            self.show_flyout(content());
+        }
+    }
+
     /// Opens the flyout with this content (an open flyout takes the content instead).
     pub fn show_flyout(&self, content: FlyoutContent) {
         if self.flyout_visible() {

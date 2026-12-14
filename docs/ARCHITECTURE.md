@@ -111,7 +111,8 @@ crates/
                 bubble). Knows nothing about audio or features.
   bv-shell      Windows plumbing: tray icon, raw-input wheel capture, flyout host window,
                 settings host window, DWM attributes, DPI, autostart, single instance,
-                Windows volume icon hiding.
+                Windows volume icon hiding, keyboard shortcuts held with Windows
+                (`hotkeys.rs`: RegisterHotKey on the message window, WM_HOTKEY, no hook).
   bv-mqtt       MQTT connection, discovery, state/command topics, availability, reconnect.
   bv-taskbar-   cdylib loaded into the taskbar process (XAML Diagnostics TAP) that
    helper       collapses the Windows volume tray element; guard rails in section 7. Not

@@ -14,6 +14,7 @@ use super::{
 };
 use crate::apps::{AppKey, AppList, KnownApp};
 use crate::devices::KnownDevice;
+use crate::shortcut::Shortcut;
 
 /// A settings file that was read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,6 +148,9 @@ pub fn write(settings: &Settings) -> String {
     line(&mut out, "flyout_height", &Value::Text(height.into()));
     line(&mut out, "hide_windows_volume_icon", &Value::Bool(g.hide_windows_volume_icon));
     line(&mut out, "check_updates", &Value::Bool(g.check_updates));
+    // Cleared = an empty text (a missing key means the default shortcut).
+    let panel = g.panel_shortcut.map(|s| s.to_text()).unwrap_or_default();
+    line(&mut out, "panel_shortcut", &Value::Text(panel));
 
     out.push_str("\n[interface]\n");
     line(&mut out, "apps_section_expanded", &Value::Bool(g.apps_section_expanded));
@@ -211,6 +215,9 @@ pub fn write(settings: &Settings) -> String {
             line(&mut out, "hidden", &Value::Bool(device.hidden));
             if let Some(icon) = &device.icon {
                 line(&mut out, "icon", &Value::Text(icon.clone()));
+            }
+            if let Some(shortcut) = device.shortcut {
+                line(&mut out, "shortcut", &Value::Text(shortcut.to_text()));
             }
         }
     }
@@ -345,6 +352,18 @@ fn boolean(value: &Value) -> Result<bool, String> {
     }
 }
 
+/// A shortcut (FR-142): an empty text = none; a text that is not a valid shortcut keeps
+/// the default.
+fn shortcut(value: &Value) -> Result<Option<Shortcut>, String> {
+    match value {
+        Value::Text(t) if t.trim().is_empty() => Ok(None),
+        Value::Text(t) => {
+            Shortcut::parse(t).map(Some).ok_or_else(|| "not a valid shortcut; default kept".into())
+        }
+        other => Err(wrong(other, "text")),
+    }
+}
+
 fn general(g: &mut General, entry: &Entry) -> Result<(), String> {
     let v = &entry.value;
     match entry.key.as_str() {
@@ -380,6 +399,7 @@ fn general(g: &mut General, entry: &Entry) -> Result<(), String> {
         "flyout_height" => g.flyout_height = named(v, &FLYOUT_HEIGHTS)?,
         "hide_windows_volume_icon" => g.hide_windows_volume_icon = boolean(v)?,
         "check_updates" => g.check_updates = boolean(v)?,
+        "panel_shortcut" => g.panel_shortcut = shortcut(v)?,
         _ => return Err("unknown key".into()),
     }
     Ok(())
@@ -506,6 +526,7 @@ fn devices(entries: &[Entry], name: &str, warnings: &mut Vec<String>) -> Vec<Kno
             "name" => text(&entry.value).map(|t| device.custom_name = Some(t)),
             "hidden" => boolean(&entry.value).map(|b| device.hidden = b),
             "icon" => text(&entry.value).map(|t| device.icon = Some(t)),
+            "shortcut" => shortcut(&entry.value).map(|s| device.shortcut = s),
             _ => Err("unknown key".into()),
         };
         if let Err(problem) = outcome {
@@ -741,10 +762,15 @@ mod tests {
                 custom_name: Some("Bureau é 🎧".into()),
                 hidden: true,
                 icon: Some("soundbar".into()),
+                shortcut: Shortcut::parse("Ctrl+Alt+1"),
             },
             KnownDevice { windows_name: "Headset".into(), ..KnownDevice::new("{b}") },
         ];
-        settings.devices.inputs = vec![KnownDevice::new("{mic}")];
+        settings.devices.inputs = vec![KnownDevice {
+            shortcut: Shortcut::parse("Win+Shift+F9"),
+            ..KnownDevice::new("{mic}")
+        }];
+        settings.general.panel_shortcut = None;
         // The user's order: System sounds first, a hidden application with an odd name.
         settings.apps.custom_order = true;
         settings.apps.entries = vec![
@@ -778,6 +804,56 @@ mod tests {
             last_version: Some("2.0.0-rc.1".into()),
         };
         settings
+    }
+
+    #[test]
+    fn shortcuts_are_read_written_and_defaulted() {
+        // Older files: the panel shortcut is the default one, devices have none.
+        let loaded = read("version = 1\n[general]\nwheel_step = 3\n[[outputs]]\nid = \"{a}\"\n")
+            .expect("readable");
+        assert_eq!(loaded.settings.general.panel_shortcut, Some(Shortcut::PANEL_DEFAULT));
+        assert_eq!(loaded.settings.devices.outputs[0].shortcut, None);
+        // Cleared stays cleared.
+        let mut settings = Settings::default();
+        settings.general.panel_shortcut = None;
+        let text = write(&settings);
+        assert!(text.contains("panel_shortcut = \"\"\n"), "{text}");
+        assert_eq!(read(&text).expect("readable").settings.general.panel_shortcut, None);
+        // A changed one and a device one.
+        let loaded = read(
+            "version = 1\n[general]\npanel_shortcut = \"ctrl + shift + p\"\n\
+             [[outputs]]\nid = \"{a}\"\nshortcut = \"Alt+F2\"\n",
+        )
+        .expect("readable");
+        assert_eq!(loaded.settings.general.panel_shortcut, Shortcut::parse("Ctrl+Shift+P"));
+        assert_eq!(loaded.settings.devices.outputs[0].shortcut, Shortcut::parse("Alt+F2"));
+        // Not a shortcut: default kept, reported.
+        let loaded = read(
+            "version = 1\n[general]\npanel_shortcut = \"Shift+P\"\n\
+             [[outputs]]\nid = \"{a}\"\nshortcut = 3\n",
+        )
+        .expect("readable");
+        assert_eq!(loaded.settings.general.panel_shortcut, Some(Shortcut::PANEL_DEFAULT));
+        assert_eq!(loaded.settings.devices.outputs[0].shortcut, None);
+        let warnings = loaded.warnings.join("\n");
+        assert!(warnings.contains("panel_shortcut: not a valid shortcut"), "{warnings}");
+        assert!(warnings.contains("outputs[0].shortcut: integer found"), "{warnings}");
+    }
+
+    #[test]
+    fn a_shortcut_used_twice_is_kept_once() {
+        let loaded = read(
+            "version = 1\n[general]\npanel_shortcut = \"Ctrl+Alt+1\"\n\
+             [[outputs]]\nid = \"{a}\"\nshortcut = \"Ctrl+Alt+1\"\n\
+             [[outputs]]\nid = \"{b}\"\nshortcut = \"Ctrl+Alt+2\"\n\
+             [[inputs]]\nid = \"{c}\"\nshortcut = \"Ctrl+Alt+2\"\n",
+        )
+        .expect("readable");
+        let s = &loaded.settings;
+        assert_eq!(s.general.panel_shortcut, Shortcut::parse("Ctrl+Alt+1"));
+        assert_eq!(s.devices.outputs[0].shortcut, None);
+        assert_eq!(s.devices.outputs[1].shortcut, Shortcut::parse("Ctrl+Alt+2"));
+        assert_eq!(s.devices.inputs[0].shortcut, None);
     }
 
     #[test]

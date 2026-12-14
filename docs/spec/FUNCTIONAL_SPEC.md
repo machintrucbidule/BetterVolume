@@ -211,7 +211,7 @@ Wording: **must** = required for v1.
 
 The page is in four titled groups: "Startup and language" (FR-074, FR-075), "Devices"
 (FR-072, FR-076), "Icon next to the clock" (FR-078, FR-079, FR-073, FR-081) and "Panel
-and notifications" (FR-082, FR-055, FR-077, FR-140).
+and notifications" (FR-140, FR-082, FR-055, FR-077).
 
 - **FR-072** Device-switch scope: "media and calls" (default) / "media only" / "calls only".
 - **FR-073** Wheel step: 1–10, default 2. Applies to tray icon and all sliders.
@@ -258,13 +258,20 @@ and notifications" (FR-082, FR-055, FR-077, FR-140).
   with Win+Alt+V; can be changed or cleared (field rules: FR-142). Works over windowed
   and borderless full-screen applications; over an application in exclusive full-screen
   mode Windows shows no window, so the flyout cannot be seen there.
-- **FR-142** Shortcut fields (FR-140, FR-141): click the field, then press the
-  combination; it must contain Ctrl, Alt or Win (Shift may be added) and one other key.
-  Escape cancels; a clear button empties the field. Refused with an inline message: a
-  combination already used by another BetterVolume shortcut, or one that Windows or a
-  running program already holds. A saved combination that another program took since
-  stays saved and its field says it does not work (no pop-up). Shortcuts cost nothing
-  while no key is pressed (no polling, NFR-01).
+- **FR-142** Shortcut settings (FR-140, FR-141): a shortcut is shown as key caps; an
+  edit button (the General card) or a keyboard button (a device row) opens a small
+  dialog anchored to it, in the style of the forget confirmation (FR-089): press the
+  combination, it shows as it is pressed; it must contain Ctrl, Alt or Win (Shift may
+  be added) and one other key. Save is enabled only for a valid combination; Remove
+  clears the shortcut; Cancel and Escape close without change. Refused, with an error
+  bar in the dialog: a combination already used by another BetterVolume shortcut, or
+  one that Windows or a running program already holds. While the dialog is open,
+  BetterVolume's own shortcuts are suspended. A saved combination that Windows refused
+  (another program holds it) stays saved, its caps lose the accent, the panel card's
+  description is replaced by, and a device row's details end with, a line saying it does
+  not work (no pop-up); it is tried again whenever the shortcuts change and at each
+  start. The dialog closes when the settings window loses the focus. Shortcuts cost
+  nothing while no key is pressed (no polling, NFR-01).
 
 ### 5.2 Devices
 - **FR-085** Two lists (outputs; inputs when microphone management is on), each row: drag

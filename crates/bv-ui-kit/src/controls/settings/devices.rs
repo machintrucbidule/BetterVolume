@@ -242,6 +242,8 @@ impl SettingsView {
             Target::Row(key, Part::Visibility)
         } else if row.forget.is_some_and(on) {
             Target::Row(key, Part::Forget)
+        } else if row.shortcut.is_some_and(on) {
+            Target::Row(key, Part::Shortcut)
         } else if editing && on(row.text_box) {
             Target::Row(key, Part::TextBox)
         } else {
@@ -301,6 +303,13 @@ impl SettingsView {
                 self.confirm = Some(key);
                 self.focus = Some(Target::ConfirmCancel);
                 None
+            }
+            Part::Shortcut => {
+                // A rename in progress is committed first, as when leaving its box.
+                let action = self.finish_edit(true, measure);
+                self.refresh(measure);
+                self.open_shortcut(key, true);
+                action
             }
             Part::Body | Part::TextBox => None,
         }
@@ -634,6 +643,11 @@ impl SettingsView {
                 text.help = Some(texts.duplicate.clone());
             }
             group.children.push(text);
+        }
+        if let (Some(shown), Some(rect)) = (&row.shortcut, laid.shortcut) {
+            let mut node = button(6, &self.content.shortcuts.edit, rect);
+            node.value = Some(self.shortcut_value_text(shown));
+            group.children.push(node);
         }
         if let Some(rename) = laid.rename {
             group.children.push(button(2, &texts.rename, rename));

@@ -59,6 +59,7 @@ fn content(page: PageKey, blocks: Vec<Block>) -> SettingsContent {
         close_question: None,
         question: None,
         reveal: None,
+        shortcuts: Default::default(),
     }
 }
 
@@ -455,6 +456,7 @@ fn row(key: u64, list: u32, name: &str, connected: bool) -> Block {
         hidden: false,
         renamable: true,
         forgettable: !connected,
+        shortcut: None,
     })
 }
 
@@ -485,6 +487,7 @@ fn part(v: &SettingsView, key: SettingKey, part: Part) -> Rect {
         Part::Visibility => laid.visibility,
         Part::Forget => laid.forget.unwrap(),
         Part::TextBox => laid.text_box,
+        Part::Shortcut => laid.shortcut.unwrap(),
     };
     v.layout.on_screen(r)
 }
@@ -524,6 +527,7 @@ fn app_row(key: u64, name: &str, picture: RowPicture, forgettable: bool) -> Bloc
         hidden: false,
         renamable: false,
         forgettable,
+        shortcut: None,
     })
 }
 
@@ -1397,4 +1401,280 @@ fn screen_readers_see_a_list_per_group_and_can_choose_a_tile() {
     // A tile that does not exist is ignored.
     let r = v.access_action(ids::TILE | (SIZE.0 << 8) | 5, AccessAction::Select, &Fixed);
     assert_eq!(r.action, None);
+}
+
+// ----- Shortcuts (FR-140 to FR-142) -----
+
+const PANEL: SettingKey = SettingKey(30);
+const WIN_ALT_V: u32 = 101;
+const CTRL_ALT_1: u32 = 102;
+const CTRL_ALT_2: u32 = 103;
+
+fn shown(caps: &[&str], value: Option<u32>, title: &str) -> ShortcutShown {
+    ShortcutShown {
+        caps: caps.iter().map(|c| (*c).to_owned()).collect(),
+        value,
+        broken: false,
+        dialog_title: title.into(),
+    }
+}
+
+fn shortcut_row(key: u64, name: &str, shortcut: ShortcutShown) -> Block {
+    match row(key, 0, name, true) {
+        Block::Device(r) => Block::Device(DeviceRow { shortcut: Some(shortcut), ..r }),
+        other => other,
+    }
+}
+
+fn shortcut_page(panel: Option<u32>) -> SettingsView {
+    let caps: &[&str] = if panel.is_some() { &["Win", "Alt", "V"] } else { &[] };
+    let mut c = content(
+        GENERAL,
+        vec![
+            card(
+                PANEL,
+                "Panel shortcut",
+                CardControl::Shortcut(shown(caps, panel, "Panel shortcut")),
+            ),
+            shortcut_row(
+                10,
+                "Speakers",
+                shown(&["Ctrl", "Alt", "1"], Some(CTRL_ALT_1), "Speakers"),
+            ),
+            shortcut_row(11, "Headset", shown(&[], None, "Headset")),
+        ],
+    );
+    c.shortcuts = ShortcutTexts {
+        win_key: "Win".into(),
+        edit: "Change shortcut".into(),
+        none: "None".into(),
+        prompt: "Press the keys".into(),
+        save: "Save".into(),
+        remove: "Remove".into(),
+        cancel: "Cancel".into(),
+        ours: "Used by another shortcut".into(),
+        taken: "Held by another program".into(),
+        in_use: panel.into_iter().chain([CTRL_ALT_1]).collect(),
+    };
+    view(c)
+}
+
+fn pressed(caps: &[&str], value: Option<u32>, taken: bool) -> ShortcutCapture {
+    ShortcutCapture { caps: caps.iter().map(|c| (*c).to_owned()).collect(), value, taken }
+}
+
+fn edit_button(v: &SettingsView) -> Rect {
+    v.layout.on_screen(v.card_layout(PANEL).unwrap().edit_button.unwrap())
+}
+
+fn dialog_button(v: &SettingsView, target: Target) -> Rect {
+    let d = v.shortcut_geometry(&Fixed).expect("dialog open");
+    match target {
+        Target::ShortcutSave => d.save,
+        Target::ShortcutRemove => d.remove,
+        _ => d.cancel,
+    }
+}
+
+#[test]
+fn a_shortcut_card_shows_caps_and_an_edit_button_at_the_right() {
+    let v = shortcut_page(Some(WIN_ALT_V));
+    let laid = v.card_layout(PANEL).unwrap();
+    let control = laid.control.unwrap();
+    let button = laid.edit_button.unwrap();
+    assert!((button.right() - control.right()).abs() < 0.01);
+    assert_eq!(button.width, t::ROW_BUTTON.0);
+    // Three caps: at least 32 wide each, 4 apart, before the button.
+    let caps = Rect { width: button.x - 8.0 - control.x, ..control };
+    let (rects, _) = layout::caps_rects(
+        &v.content.card(PANEL).map_or(Vec::new(), |c| match &c.control {
+            CardControl::Shortcut(s) => s.caps.clone(),
+            _ => Vec::new(),
+        }),
+        caps,
+        false,
+        &Fixed,
+        1.0,
+    );
+    assert_eq!(rects.len(), 3);
+    assert!(rects[0].x >= control.x - 0.01);
+    assert!((rects[2].right() - caps.right()).abs() < 1.0);
+    assert!(rects.iter().all(|r| r.width >= t::KEY_CAP.1));
+    assert!(laid.title.right() <= control.x - t::CARD_CONTROL_GAP + 0.01);
+}
+
+#[test]
+fn only_the_edit_button_opens_the_dialog() {
+    let mut v = shortcut_page(Some(WIN_ALT_V));
+    let control = control(&v, PANEL);
+    click(&mut v, Point::new(control.x + 2.0, control.y + control.height / 2.0));
+    assert_eq!(v.shortcut_editing(), None, "the caps are not a button");
+    let response = open_panel(&mut v);
+    assert_eq!(response.action, None);
+    assert_eq!(v.shortcut_editing(), Some(PANEL));
+    assert_eq!(v.focus, Some(Target::ShortcutCancel));
+    // Shown under its button, right edges aligned, inside the window.
+    let d = v.shortcut_geometry(&Fixed).unwrap();
+    let button = edit_button(&v);
+    assert!(d.rect.y >= button.bottom());
+    assert!((d.rect.right() - button.right()).abs() < 0.01);
+    assert!(d.rect.right() <= v.layout.size.width - t::LIST_MARGIN + 0.01);
+}
+
+#[test]
+fn a_new_combination_is_saved() {
+    let mut v = shortcut_page(Some(WIN_ALT_V));
+    open_panel(&mut v);
+    assert!(!v.shortcut_usable(Target::ShortcutSave), "nothing pressed yet");
+    // Modifiers alone: not complete.
+    v.shortcut_pressed(pressed(&["Ctrl", "Alt"], None, false));
+    assert!(!v.shortcut_usable(Target::ShortcutSave));
+    assert_eq!(v.shortcut_error(), None);
+    let response = v.shortcut_pressed(pressed(&["Ctrl", "Alt", "2"], Some(CTRL_ALT_2), false));
+    assert!(response.focus_moved);
+    assert_eq!(v.focus, Some(Target::ShortcutSave), "Enter saves it");
+    assert_eq!(v.shortcut_dialog_caps(), (vec!["Ctrl".into(), "Alt".into(), "2".into()], true));
+    let response = v.key(SettingsKey::Enter, &Fixed);
+    assert_eq!(response.action, Some(SettingsAction::SetShortcut(PANEL, Some(CTRL_ALT_2))));
+    assert_eq!(v.shortcut_editing(), None);
+    assert_eq!(v.focus, Some(Target::Control(PANEL)), "back on the edit button");
+}
+
+#[test]
+fn a_combination_used_elsewhere_or_held_by_another_program_is_refused() {
+    let mut v = shortcut_page(Some(WIN_ALT_V));
+    open_panel(&mut v);
+    v.shortcut_pressed(pressed(&["Ctrl", "Alt", "1"], Some(CTRL_ALT_1), false));
+    assert_eq!(v.shortcut_error(), Some("Used by another shortcut"));
+    assert!(!v.shortcut_usable(Target::ShortcutSave));
+    assert!(!v.shortcut_dialog_caps().1, "refused caps lose the accent");
+    let with_error = v.shortcut_geometry(&Fixed).unwrap();
+    assert!(with_error.error.is_some());
+    assert!(with_error.save.y > with_error.error.unwrap().0.bottom());
+    // Clicking the disabled Save does nothing.
+    let save = center(dialog_button(&v, Target::ShortcutSave));
+    assert_eq!(click(&mut v, save).action, None);
+    assert_eq!(v.shortcut_editing(), Some(PANEL));
+    v.shortcut_pressed(pressed(&["Ctrl", "Alt", "2"], Some(CTRL_ALT_2), true));
+    assert_eq!(v.shortcut_error(), Some("Held by another program"));
+    assert!(!v.shortcut_usable(Target::ShortcutSave));
+    // Its own combination is fine (nothing changes when saved).
+    v.shortcut_pressed(pressed(&["Win", "Alt", "V"], Some(WIN_ALT_V), false));
+    assert_eq!(v.shortcut_error(), None);
+    assert_eq!(v.key(SettingsKey::Enter, &Fixed).action, None);
+    assert_eq!(v.shortcut_editing(), None);
+}
+
+#[test]
+fn remove_cancel_escape_and_a_click_outside() {
+    let mut v = shortcut_page(Some(WIN_ALT_V));
+    open_panel(&mut v);
+    let remove = center(dialog_button(&v, Target::ShortcutRemove));
+    assert_eq!(click(&mut v, remove).action, Some(SettingsAction::SetShortcut(PANEL, None)));
+    open_panel(&mut v);
+    v.shortcut_pressed(pressed(&["Ctrl", "Alt", "2"], Some(CTRL_ALT_2), false));
+    assert_eq!(v.key(SettingsKey::Escape, &Fixed).action, None);
+    assert_eq!(v.shortcut_editing(), None);
+    open_panel(&mut v);
+    let cancel = center(dialog_button(&v, Target::ShortcutCancel));
+    assert_eq!(click(&mut v, cancel).action, None);
+    assert_eq!(v.shortcut_editing(), None);
+    open_panel(&mut v);
+    let outside = Point::new(t::NAV_WIDTH + 40.0, v.layout.size.height - 10.0);
+    assert_eq!(click(&mut v, outside).action, None);
+    assert_eq!(v.shortcut_editing(), None);
+    // Without a shortcut, "Remove" cannot be used.
+    let mut v = shortcut_page(None);
+    open_panel(&mut v);
+    assert!(!v.shortcut_usable(Target::ShortcutRemove));
+    assert_eq!(v.shortcut_dialog_caps(), (Vec::new(), true));
+    // Tab only visits the usable buttons.
+    v.key(SettingsKey::Tab { back: false }, &Fixed);
+    assert_eq!(v.focus, Some(Target::ShortcutCancel));
+}
+
+#[test]
+fn a_device_row_has_a_keyboard_button_and_its_caps() {
+    let mut v = shortcut_page(Some(WIN_ALT_V));
+    let speakers = v.layout.row(A).unwrap().clone();
+    let headset = v.layout.row(B).unwrap().clone();
+    let keyboard = speakers.shortcut.unwrap();
+    assert!(keyboard.right() <= speakers.rename.unwrap().x, "left of the pencil");
+    let caps = speakers.caps.unwrap();
+    assert!(caps.right() <= keyboard.x - t::CARD_CONTROL_GAP + 0.01);
+    assert!(speakers.name.right() <= caps.x - t::CARD_CONTROL_GAP + 0.01);
+    assert!(headset.caps.is_none(), "no caps without a shortcut");
+    assert!(headset.shortcut.is_some());
+    // Tab: icon, keyboard, pencil, eye.
+    v.focus = Some(Target::Row(A, Part::Icon));
+    v.key(SettingsKey::Tab { back: false }, &Fixed);
+    assert_eq!(v.focus, Some(Target::Row(A, Part::Shortcut)));
+    v.key(SettingsKey::Tab { back: false }, &Fixed);
+    assert_eq!(v.focus, Some(Target::Row(A, Part::Rename)));
+    // The keyboard button opens the dialog of its row.
+    click_part(&mut v, A, Part::Shortcut);
+    assert_eq!(v.shortcut_editing(), Some(A));
+    v.shortcut_pressed(pressed(&["Ctrl", "Alt", "2"], Some(CTRL_ALT_2), false));
+    let save = center(dialog_button(&v, Target::ShortcutSave));
+    assert_eq!(click(&mut v, save).action, Some(SettingsAction::SetShortcut(A, Some(CTRL_ALT_2))));
+    assert_eq!(v.focus, Some(Target::Row(A, Part::Shortcut)));
+    // The panel's combination is refused for a row.
+    click_part(&mut v, B, Part::Shortcut);
+    v.shortcut_pressed(pressed(&["Win", "Alt", "V"], Some(WIN_ALT_V), false));
+    assert_eq!(v.shortcut_error(), Some("Used by another shortcut"));
+}
+
+#[test]
+fn the_dialog_is_exposed_to_screen_readers() {
+    let mut v = shortcut_page(Some(WIN_ALT_V));
+    let tree = v.access_tree(&Fixed);
+    let page = &tree.children[1];
+    let card = page.children.iter().find(|n| n.name == "Panel shortcut").unwrap();
+    let button = &card.children[0];
+    assert_eq!(button.role, AccessRole::Button);
+    assert_eq!(button.value.as_deref(), Some("Win + Alt + V"));
+    // Invoking the button opens the dialog; only its buttons can be used then.
+    let id = button.id;
+    v.access_action(id, AccessAction::Invoke, &Fixed);
+    assert_eq!(v.shortcut_editing(), Some(PANEL));
+    assert_eq!(v.access_action(id, AccessAction::Invoke, &Fixed).action, None);
+    let tree = v.access_tree(&Fixed);
+    let dialog = tree.children.iter().find(|n| n.id == ids::SHORTCUT).unwrap();
+    assert_eq!(dialog.name, "Panel shortcut");
+    let names: Vec<&str> = dialog.children.iter().map(|n| n.name.as_str()).collect();
+    assert_eq!(names, ["Win + Alt + V", "Save", "Remove", "Cancel"]);
+    assert!(!dialog.children[1].enabled, "nothing to save yet");
+    let response = v.access_action(ids::SHORTCUT_CANCEL, AccessAction::Invoke, &Fixed);
+    assert_eq!(response.action, None);
+    assert_eq!(v.shortcut_editing(), None);
+    // The row's keyboard button carries its shortcut.
+    let tree = v.access_tree(&Fixed);
+    let page = &tree.children[1];
+    let row = page.children.iter().find(|n| n.name == "Speakers").unwrap();
+    let keyboard = row.children.iter().find(|n| n.name == "Change shortcut").unwrap();
+    assert_eq!(keyboard.value.as_deref(), Some("Ctrl + Alt + 1"));
+}
+
+#[test]
+fn the_dialog_closes_when_its_card_goes_away() {
+    let mut v = shortcut_page(Some(WIN_ALT_V));
+    open_panel(&mut v);
+    v.set_content(general(true, 0), &Fixed);
+    assert_eq!(v.shortcut_editing(), None);
+}
+
+fn open_panel(v: &mut SettingsView) -> Response {
+    let p = center(edit_button(v));
+    click(v, p)
+}
+
+#[test]
+fn the_dialog_closes_when_the_window_loses_the_focus() {
+    let mut v = shortcut_page(Some(WIN_ALT_V));
+    open_panel(&mut v);
+    v.shortcut_pressed(pressed(&["Ctrl", "Alt", "2"], Some(CTRL_ALT_2), false));
+    let response = v.focus_lost();
+    assert!(response.redraw);
+    assert_eq!(response.action, None, "nothing saved");
+    assert_eq!(v.shortcut_editing(), None);
 }

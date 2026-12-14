@@ -6,6 +6,7 @@
 //! so they can never disagree (FR-112).
 
 use crate::audio::DeviceInfo;
+use crate::shortcut::Shortcut;
 
 /// A device the application has already seen, as remembered in the settings (FR-042).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -22,6 +23,8 @@ pub struct KnownDevice {
     /// Icon chosen by the user: a catalogue identifier (FR-088). `None` = automatic
     /// (FR-067). An identifier the catalogue does not know is treated as automatic.
     pub icon: Option<String>,
+    /// Shortcut that makes this device the default one (FR-141). `None` = none.
+    pub shortcut: Option<Shortcut>,
 }
 
 impl KnownDevice {

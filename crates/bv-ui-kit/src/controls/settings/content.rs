@@ -57,6 +57,9 @@ pub enum CardControl {
     /// change is reported at once ([`SettingsAction::SetText`]); the application echoes
     /// the text back in `value`.
     TextField(TextField),
+    /// A keyboard shortcut shown as key caps, with an edit button opening the shortcut
+    /// dialog (FR-142).
+    Shortcut(ShortcutShown),
     /// A push button (reported as [`SettingsAction::Invoke`]).
     Button {
         /// Its text.
@@ -258,6 +261,8 @@ pub struct DeviceRow {
     /// The row has a forget button (a disconnected device, any application but System
     /// sounds).
     pub forgettable: bool,
+    /// The row has a keyboard button and shows its shortcut (devices, FR-141).
+    pub shortcut: Option<ShortcutShown>,
 }
 
 impl DeviceRow {
@@ -351,6 +356,9 @@ pub struct SettingsContent {
     /// A card or notice to scroll into view when the content arrives with it (once per
     /// change of this value), such as a notice the window was opened for.
     pub reveal: Option<SettingKey>,
+    /// Texts of the shortcut dialog and the shortcuts already used (pages holding a
+    /// shortcut).
+    pub shortcuts: ShortcutTexts,
 }
 
 impl SettingsContent {
@@ -454,4 +462,59 @@ pub enum SettingsAction {
     /// Answer to the [`Question`] shown: `true` = its primary button, `false` = the other
     /// button or a dismissal.
     QuestionAnswer(bool),
+    /// Give this card or row this shortcut (the value of a [`ShortcutCapture`]), or
+    /// remove it (`None`), from the shortcut dialog (FR-142).
+    SetShortcut(SettingKey, Option<u32>),
+}
+
+/// A keyboard shortcut as a card or a row shows it (FR-142).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShortcutShown {
+    /// The caps, in order ("Win", "Alt", "V"); empty = no shortcut.
+    pub caps: Vec<String>,
+    /// Its value (as in [`ShortcutCapture::value`]), if it has one.
+    pub value: Option<u32>,
+    /// It is assigned but does not work (another program holds it): the caps are drawn
+    /// without the accent.
+    pub broken: bool,
+    /// Title of its dialog ("Panel shortcut", "Shortcut of Headset").
+    pub dialog_title: String,
+}
+
+/// Texts of the shortcut dialog and of the edit buttons (already translated), and the
+/// shortcuts already used anywhere in the application.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShortcutTexts {
+    /// The Windows key as its cap shows it ("Win"); the host names the other keys.
+    pub win_key: String,
+    /// Name of the edit button of a card and of the keyboard button of a row.
+    pub edit: String,
+    /// Read for a card or row without a shortcut, and shown in the dialog.
+    pub none: String,
+    /// What to do, under the dialog's title.
+    pub prompt: String,
+    /// The save button.
+    pub save: String,
+    /// The button that removes the shortcut.
+    pub remove: String,
+    /// The cancel button.
+    pub cancel: String,
+    /// Refusal: another shortcut of the application uses the combination.
+    pub ours: String,
+    /// Refusal: Windows or another program holds it.
+    pub taken: String,
+    /// Every shortcut value assigned in the application (all pages): a combination
+    /// among them is refused, unless it is the one of the card or row being edited.
+    pub in_use: Vec<u32>,
+}
+
+/// A combination pressed in the shortcut dialog, as the host reads it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShortcutCapture {
+    /// The caps of the keys held, in order.
+    pub caps: Vec<String>,
+    /// The value to save: `Some` only for a complete, valid combination.
+    pub value: Option<u32>,
+    /// Windows or another program holds it.
+    pub taken: bool,
 }

@@ -363,6 +363,31 @@ real text measures).
   icon expander, the text box (edit, with its value), rename, show/hide and forget
   buttons; the picker as a list; the confirmation as a group with two buttons.
 
+- Shortcuts (FR-140 to FR-142, PowerToys shortcut control): a shortcut shows as key caps,
+  each at least as wide as high, text padding 10 (row: 7), 4 apart, radius 4: accent fill
+  and text on accent; a shortcut that does not work: control fill and stroke, primary
+  text. Card: caps 32 high (body strong) right-aligned, gap 8, then a pencil button
+  36 x 36; without a shortcut the "none" text in body secondary. Device row: a keyboard
+  button 36 x 36 left of the pencil (the bin left of it), the caps 24 high (caption
+  strong) 16 left of the leftmost button; the name and details end 16 before them.
+  Tab order of a row: icon, keyboard, pencil, eye, bin.
+- Shortcut dialog: like the forget confirmation (under its button, right edges aligned,
+  above when there is no room, solid fill, outline, radius 8, padding 16), 360 wide or
+  wider for its buttons; title (body strong), prompt (body secondary), 12 below an area
+  56 high (grows with text; subtle fill, control stroke, radius 4) showing the caps
+  centred (accent when they can be saved or are the current shortcut, control fill
+  otherwise, "none" without any); a refusal: 8 below, an error bar (critical notice fill,
+  card stroke, notice error glyph 16, caption text, padding 8); 16 below, three equal
+  buttons: Save (accent; disabled fill until a combination can be saved), Remove
+  (standard; disabled without a shortcut), Cancel. A combination that can be saved puts
+  the focus on Save. Keys: Tab, Shift+Tab and the left and right arrows move between the
+  usable buttons, Enter and Space use the focused one, Escape cancels; every other key,
+  and these with Ctrl, Alt or Win, is read as the combination. A click outside it, or the
+  window losing the focus, closes it (nothing saved).
+  Accessibility: a group named by its title (the prompt as help) holding the keys shown
+  (text), the refusal (text) and the three buttons (disabled ones marked); the card's
+  pencil and the row's keyboard button are buttons whose value is the shortcut.
+
 - Application rows (FR-096, `RowPicture::App` / `SystemSounds`): the same row, without
   the icon button: the application's own icon 24 (dimmed to 60 % on a hidden row) or, for
   System sounds and an application without an icon, a glyph 20, centred in the 40 x 40

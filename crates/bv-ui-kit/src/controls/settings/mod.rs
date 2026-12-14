@@ -18,13 +18,15 @@ mod devices;
 mod fields;
 mod layout;
 mod paint;
+mod shortcut;
 #[cfg(test)]
 mod tests;
 
 pub use content::{
     Block, Button, Card, CardControl, CloseQuestion, DeviceRow, DeviceTexts, NavEntry, Notice,
     PageKey, PictureCard, PictureGroup, PictureTile, Question, RowPicture, SettingKey,
-    SettingsAction, SettingsContent, Severity, TextField,
+    SettingsAction, SettingsContent, Severity, ShortcutCapture, ShortcutShown, ShortcutTexts,
+    TextField,
 };
 
 use crate::access::{AccessAction, AccessNode, AccessRole};
@@ -145,6 +147,8 @@ enum Part {
     Forget,
     /// The text box of a rename in progress.
     TextBox,
+    /// The keyboard button (opens the shortcut dialog, FR-141).
+    Shortcut,
 }
 
 /// What the pointer or the focus is on.
@@ -174,6 +178,12 @@ enum Target {
     DialogDiscard,
     /// "Cancel" of the close question.
     DialogCancel,
+    /// "Save" of the shortcut dialog.
+    ShortcutSave,
+    /// "Remove" of the shortcut dialog.
+    ShortcutRemove,
+    /// "Cancel" of the shortcut dialog.
+    ShortcutCancel,
 }
 
 /// An open drop-down list.
@@ -213,6 +223,8 @@ pub struct SettingsView {
     picker: Option<Picker>,
     /// The row whose "forget" asks for confirmation.
     confirm: Option<SettingKey>,
+    /// The shortcut dialog, while open.
+    shortcut: Option<shortcut::ShortcutEdit>,
     drag: Option<Drag>,
     /// The text field with the focus, being edited.
     field: Option<Edit>,
@@ -246,6 +258,12 @@ mod ids {
     pub const DIALOG_SAVE: u64 = 10;
     pub const DIALOG_DISCARD: u64 = 11;
     pub const DIALOG_CANCEL: u64 = 12;
+    pub const SHORTCUT: u64 = 13;
+    pub const SHORTCUT_SAVE: u64 = 14;
+    pub const SHORTCUT_REMOVE: u64 = 15;
+    pub const SHORTCUT_CANCEL: u64 = 16;
+    pub const SHORTCUT_KEYS: u64 = 17;
+    pub const SHORTCUT_ERROR: u64 = 18;
     pub const NOTICE: u64 = 6 << 32;
     pub const NAV_ITEM: u64 = 0x10_0000;
     pub const HEADER: u64 = 0x20_0000;
@@ -281,6 +299,7 @@ impl SettingsView {
             edit: None,
             picker: None,
             confirm: None,
+            shortcut: None,
             drag: None,
             field: None,
             dialog: None,
@@ -363,6 +382,7 @@ impl SettingsView {
             self.edit = None;
             self.picker = None;
             self.confirm = None;
+            self.shortcut = None;
             self.drag = None;
             if !matches!(self.focus, Some(Target::Nav(_))) {
                 self.focus = None;
@@ -380,6 +400,10 @@ impl SettingsView {
         }
         if self.drag.as_ref().is_some_and(|d| self.content.row(d.key).is_none()) {
             self.drag = None;
+        }
+        if self.shortcut.as_ref().is_some_and(|s| self.shortcut_shown(s.key, s.row).is_none()) {
+            self.shortcut = None;
+            self.focus = None;
         }
         // The application echoes a field's text; a different one (reset after "Save" or
         // "Don't save") replaces what the editor holds.
@@ -514,6 +538,9 @@ impl SettingsView {
                 None
             };
         }
+        if self.shortcut.is_some() {
+            return self.shortcut_hit(p, measure);
+        }
         if self.layout.scroll_thumb().is_some_and(|r| r.contains(p)) {
             return Some(Target::Thumb);
         }
@@ -542,7 +569,7 @@ impl SettingsView {
             }
         }
         self.content.cards().zip(&self.layout.cards).find_map(|(card, laid)| {
-            let control = self.layout.on_screen(laid.control?);
+            let control = self.layout.on_screen(laid.edit_button.or(laid.control)?);
             (control.contains(p) && usable(&self.content, card.key))
                 .then_some(Target::Control(card.key))
         })
@@ -624,6 +651,20 @@ impl SettingsView {
             self.hot = self.hit(p, measure);
             return Response::moved();
         }
+        if self.shortcut.is_some()
+            && !matches!(
+                hit,
+                Some(Target::ShortcutSave | Target::ShortcutRemove | Target::ShortcutCancel)
+            )
+        {
+            if self.shortcut_geometry(measure).is_some_and(|d| d.rect.contains(p)) {
+                // Inside the dialog, away from its buttons: nothing.
+                return Response::default();
+            }
+            let response = self.shortcut_dismiss();
+            self.hot = self.hit(p, measure);
+            return response;
+        }
         let mut response = Response::redraw();
         // Leaving a rename in progress commits it (a refused name is dropped). Its own
         // pencil commits it on release instead (see `activate_row`).
@@ -669,7 +710,10 @@ impl SettingsView {
                 | Target::ConfirmCancel
                 | Target::DialogSave
                 | Target::DialogDiscard
-                | Target::DialogCancel,
+                | Target::DialogCancel
+                | Target::ShortcutSave
+                | Target::ShortcutRemove
+                | Target::ShortcutCancel,
             )
             | None => {}
         }
@@ -742,6 +786,10 @@ impl SettingsView {
                 CardControl::Link { .. } => Some(SettingsAction::Invoke(key)),
                 CardControl::None | CardControl::TextField(_) => None,
                 CardControl::Button { .. } => Some(SettingsAction::Invoke(key)),
+                CardControl::Shortcut(_) => {
+                    self.open_shortcut(key, false);
+                    None
+                }
             },
             Target::Option(i) => self.choose(i),
             Target::Row(key, part) => self.activate_row(key, part, measure),
@@ -764,6 +812,9 @@ impl SettingsView {
             Target::Thumb => None,
             Target::DialogSave | Target::DialogDiscard | Target::DialogCancel => {
                 self.dialog_activate(target)
+            }
+            Target::ShortcutSave | Target::ShortcutRemove | Target::ShortcutCancel => {
+                self.shortcut_activate(target)
             }
         }
     }
@@ -796,7 +847,7 @@ impl SettingsView {
             }
             return Response::default();
         }
-        if self.confirm.is_some() {
+        if self.confirm.is_some() || self.shortcut.is_some() {
             return Response::default();
         }
         let before = self.layout.scroll;
@@ -853,6 +904,9 @@ impl SettingsView {
                     }
                     if self.edit.as_ref().is_some_and(|e| e.key == key) {
                         stops.push(Target::Row(key, Part::TextBox));
+                    }
+                    if row.shortcut.is_some() {
+                        stops.push(Target::Row(key, Part::Shortcut));
                     }
                     if row.renamable {
                         stops.push(Target::Row(key, Part::Rename));
@@ -923,6 +977,9 @@ impl SettingsView {
         }
         if self.confirm.is_some() {
             return self.confirm_key(key, measure);
+        }
+        if self.shortcut.is_some() {
+            return self.shortcut_key(key);
         }
         if let Some(Target::Row(row, Part::TextBox)) = self.focus {
             if let Some(response) = self.edit_key(row, key, measure) {
@@ -1118,11 +1175,14 @@ impl SettingsView {
         Response { action, ..Response::default() }
     }
 
-    /// The window lost the keyboard focus: the open list closes; a rename in progress
-    /// stays (the user may come back to it).
+    /// The window lost the keyboard focus: the open list and the shortcut dialog close
+    /// (the dialog must not keep the shortcuts suspended while the user is elsewhere);
+    /// a rename in progress stays (the user may come back to it).
     pub fn focus_lost(&mut self) -> Response {
-        let had =
-            self.list.take().is_some() | self.pressed.take().is_some() | self.drag.take().is_some();
+        let had = self.list.take().is_some()
+            | self.pressed.take().is_some()
+            | self.drag.take().is_some()
+            | self.close_shortcut().is_some();
         self.thumb_grab = None;
         Response { redraw: had, ..Response::default() }
     }
@@ -1213,6 +1273,9 @@ impl SettingsView {
         if let Some(node) = self.confirm_node(measure) {
             root.children.push(node);
         }
+        if let Some(node) = self.shortcut_node(measure) {
+            root.children.push(node);
+        }
         if let Some(node) = self.dialog_node(measure) {
             root.children.push(node);
         }
@@ -1270,6 +1333,13 @@ impl SettingsView {
             }
             CardControl::Button { label, .. } => {
                 AccessNode::new(id, AccessRole::Button, label.clone(), bounds)
+            }
+            CardControl::Shortcut(shown) => {
+                let button = laid.edit_button.map_or(bounds, |r| self.layout.on_screen(r));
+                let name = format!("{}: {}", card.title, self.content.shortcuts.edit);
+                let mut n = AccessNode::new(id, AccessRole::Button, name, button);
+                n.value = Some(self.shortcut_value_text(shown));
+                n
             }
             CardControl::TextField(_) => match self.field_node(card.key, &card.title, bounds) {
                 Some(node) => node,
@@ -1345,6 +1415,23 @@ impl SettingsView {
         measure: &dyn TextMeasure,
     ) -> Response {
         let Some(target) = self.target_of(id) else { return Response::default() };
+        // While the shortcut dialog is shown, only its buttons can be used.
+        let shortcut_target = matches!(
+            target,
+            Target::ShortcutSave | Target::ShortcutRemove | Target::ShortcutCancel
+        );
+        if self.shortcut.is_some() != shortcut_target {
+            return Response::default();
+        }
+        if shortcut_target {
+            return match action {
+                AccessAction::Focus if self.shortcut_usable(target) => self.focus_on(target),
+                AccessAction::Invoke | AccessAction::Select => {
+                    Response::act_moved(self.shortcut_activate(target))
+                }
+                _ => Response::default(),
+            };
+        }
         // While a dialog is shown, only its buttons can be used.
         let dialog_target =
             matches!(target, Target::DialogSave | Target::DialogDiscard | Target::DialogCancel);
@@ -1415,6 +1502,10 @@ impl SettingsView {
                     Some(CardControl::Link { .. } | CardControl::Button { .. }) => {
                         Response::act(SettingsAction::Invoke(key))
                     }
+                    Some(CardControl::Shortcut(_)) => {
+                        self.open_shortcut(key, false);
+                        Response::moved()
+                    }
                     None if fields::button_usable(&self.content, key) => {
                         Response::act(SettingsAction::Invoke(key))
                     }
@@ -1469,6 +1560,9 @@ impl SettingsView {
             ids::DIALOG_SAVE => return Some(Target::DialogSave),
             ids::DIALOG_DISCARD => return Some(Target::DialogDiscard),
             ids::DIALOG_CANCEL => return Some(Target::DialogCancel),
+            ids::SHORTCUT_SAVE => return Some(Target::ShortcutSave),
+            ids::SHORTCUT_REMOVE => return Some(Target::ShortcutRemove),
+            ids::SHORTCUT_CANCEL => return Some(Target::ShortcutCancel),
             _ => {}
         }
         let low = id & 0xFFFF_FFFF;
@@ -1484,6 +1578,7 @@ impl SettingsView {
                     3 => Part::Visibility,
                     4 => Part::Forget,
                     5 => Part::TextBox,
+                    6 => Part::Shortcut,
                     _ => return None,
                 };
                 Some(Target::Row(key, part))
@@ -1511,6 +1606,7 @@ fn target_id(target: Target, picker: Option<Picker>) -> Option<u64> {
                 Part::Visibility => 3,
                 Part::Forget => 4,
                 Part::TextBox => 5,
+                Part::Shortcut => 6,
             };
             Some(ids::ROW | (key.0 << 4) | code)
         }
@@ -1522,6 +1618,9 @@ fn target_id(target: Target, picker: Option<Picker>) -> Option<u64> {
         Target::DialogSave => Some(ids::DIALOG_SAVE),
         Target::DialogDiscard => Some(ids::DIALOG_DISCARD),
         Target::DialogCancel => Some(ids::DIALOG_CANCEL),
+        Target::ShortcutSave => Some(ids::SHORTCUT_SAVE),
+        Target::ShortcutRemove => Some(ids::SHORTCUT_REMOVE),
+        Target::ShortcutCancel => Some(ids::SHORTCUT_CANCEL),
     }
 }
 
@@ -1550,12 +1649,14 @@ fn exists(
             Part::Icon => row.has_icon_button(),
             Part::Rename => row.renamable,
             Part::TextBox => edit.is_some_and(|e| e.key == key),
+            Part::Shortcut => row.shortcut.is_some(),
             _ => true,
         }),
         Target::Cell(i) => layout.picker.as_ref().is_some_and(|p| i < p.cells.len()),
         Target::Tile(key, i) => content.picture_group(key).is_some_and(|g| i < g.tiles.len()),
         Target::ConfirmOk | Target::ConfirmCancel => true,
         Target::DialogSave | Target::DialogDiscard | Target::DialogCancel => true,
+        Target::ShortcutSave | Target::ShortcutRemove | Target::ShortcutCancel => true,
     }
 }
 

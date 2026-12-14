@@ -29,6 +29,7 @@ mod flyout;
 pub mod ha;
 mod ha_page;
 mod settings_window;
+mod shortcuts;
 mod update;
 mod volume_icon;
 // Language sheets (images for a visual check of the translations, run on demand).
@@ -44,6 +45,7 @@ mod store;
 pub use apps_page::ProcessList;
 pub use flyout::FlyoutEffect;
 pub use settings_window::SettingsEffect;
+pub use shortcuts::HotkeyEffect;
 pub use update::{Download, UpdateEffect, UpdatePlatform};
 
 /// The running application.
@@ -63,6 +65,8 @@ pub struct App<E: AudioEngine> {
     volume_icon: volume_icon::VolumeIconSession,
     /// Updates (FR-132).
     update: update::UpdateSession,
+    /// Shortcuts Windows refused (another program holds them, FR-142).
+    hotkey_failures: Vec<bv_shell::HotkeyTarget>,
     /// The settings changed since they were last saved.
     dirty: bool,
 }
@@ -81,6 +85,7 @@ impl<E: AudioEngine> App<E> {
             defaults: Default::default(),
             volume_icon: Default::default(),
             update: Default::default(),
+            hotkey_failures: Vec::new(),
             dirty: false,
         };
         app.learn_devices();

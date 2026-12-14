@@ -351,6 +351,7 @@ impl Setup {
             close_question: None,
             question: None,
             reveal: None,
+            shortcuts: Default::default(),
         }
     }
 

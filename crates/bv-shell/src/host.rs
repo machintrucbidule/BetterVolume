@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterWindowMessageW, SetWindowLongPtrW, TranslateMessage, GWLP_USERDATA, MSG, MSGFLT_ALLOW,
     PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, SPI_SETWORKAREA, WINDOW_EX_STYLE, WM_APP, WM_CLOSE,
     WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_ERASEBKGND,
-    WM_GETOBJECT, WM_INPUT, WM_MBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_POWERBROADCAST,
+    WM_GETOBJECT, WM_HOTKEY, WM_INPUT, WM_MBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_POWERBROADCAST,
     WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
 };
 
@@ -185,6 +185,8 @@ pub enum Event {
     /// The timer of [`Shell::set_update_timer`] fired: an automatic update check may be
     /// due (FR-132).
     UpdateDue,
+    /// A shortcut set with [`Shell::set_hotkeys`] was pressed (FR-140, FR-141).
+    Hotkey(crate::HotkeyTarget),
 }
 
 /// Handle given to the application's handler to act on the shell.
@@ -233,6 +235,8 @@ pub struct Shell {
     pub(crate) volume_icon: crate::taskbar::VolumeIconState,
     /// The message the taskbar helper reports its outcomes with.
     pub(crate) volume_icon_status: u32,
+    /// Keyboard shortcuts held with Windows (FR-140 to FR-142).
+    pub(crate) hotkeys: RefCell<crate::hotkeys::HotkeyState>,
 }
 
 impl std::fmt::Debug for Shell {
@@ -275,6 +279,7 @@ impl Shell {
             settings_state: RefCell::new(crate::settings::SettingsState::default()),
             volume_icon: crate::taskbar::VolumeIconState::default(),
             volume_icon_status: crate::taskbar::status_message(),
+            hotkeys: RefCell::new(crate::hotkeys::HotkeyState::default()),
         }
     }
 
@@ -669,6 +674,7 @@ extern "system" fn window_proc(
             shell.waker.close();
             shell.stop_hover();
             shell.stop_watching_foreground();
+            shell.release_all_hotkeys();
             shell.remove_icon();
             // Guard rail: the Windows volume icon comes back when BetterVolume quits.
             shell.restore_volume_icon_on_quit();
@@ -678,6 +684,12 @@ extern "system" fn window_proc(
             unsafe {
                 SetWindowLongPtrW(window, GWLP_USERDATA, 0);
                 PostQuitMessage(0);
+            }
+            LRESULT(0)
+        }
+        WM_HOTKEY => {
+            if let Some(event) = shell.hotkey_event(wparam.0 as i32) {
+                host.dispatch(event);
             }
             LRESULT(0)
         }

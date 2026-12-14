@@ -68,6 +68,8 @@ pub enum Icon {
     Hidden,
     /// Bin: forget.
     Delete,
+    /// Keyboard: a shortcut (FR-141, FR-142).
+    Keyboard,
     /// Notification: the device-switch bubble setting.
     Notification,
     /// Full screen: the flyout height setting.
@@ -114,7 +116,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, once.
-    pub const ALL: [Icon; 52] = [
+    pub const ALL: [Icon; 53] = [
         Icon::VolumeMute,
         Icon::Volume0,
         Icon::Volume1,
@@ -146,6 +148,7 @@ impl Icon {
         Icon::Shown,
         Icon::Hidden,
         Icon::Delete,
+        Icon::Keyboard,
         Icon::Notification,
         Icon::PanelHeight,
         Icon::IconSize,
@@ -209,6 +212,7 @@ impl Icon {
             Icon::Shown => 0xE890,
             Icon::Hidden => 0xED1A,
             Icon::Delete => 0xE74D,
+            Icon::Keyboard => 0xE765,
             Icon::Notification => 0xE7E7,
             Icon::PanelHeight => 0xE740,
             Icon::IconSize => 0xE8A3,

@@ -19,6 +19,7 @@ pub mod file;
 use crate::apps::AppList;
 use crate::audio::Flow;
 use crate::devices::KnownDevice;
+use crate::shortcut::Shortcut;
 
 /// Version of the schema described by this module.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -158,6 +159,8 @@ pub struct General {
     pub hide_windows_volume_icon: bool,
     /// FR-080.
     pub check_updates: bool,
+    /// FR-140: the shortcut that opens and closes the flyout; `None` = cleared by the user.
+    pub panel_shortcut: Option<Shortcut>,
     /// FR-060: whether the application-volumes section of the flyout is expanded.
     pub apps_section_expanded: bool,
     /// FR-071: becomes true once the settings window has been shown on first launch.
@@ -183,6 +186,7 @@ impl Default for General {
             flyout_height: FlyoutHeight::default(),
             hide_windows_volume_icon: false,
             check_updates: true,
+            panel_shortcut: Some(Shortcut::PANEL_DEFAULT),
             apps_section_expanded: true,
             first_run_done: false,
             volume_icon_question_done: false,
@@ -431,6 +435,22 @@ impl Settings {
                     entry.icon = None;
                 }
             }
+        }
+        // One combination does one thing (FR-142): in a damaged or hand-edited file the
+        // panel keeps it first, then the outputs and the inputs in list order.
+        let mut taken: Vec<Shortcut> = Vec::new();
+        let mut keep = |shortcut: &mut Option<Shortcut>| {
+            if let Some(s) = *shortcut {
+                if !s.valid() || taken.contains(&s) {
+                    *shortcut = None;
+                } else {
+                    taken.push(s);
+                }
+            }
+        };
+        keep(&mut self.general.panel_shortcut);
+        for device in self.devices.outputs.iter_mut().chain(self.devices.inputs.iter_mut()) {
+            keep(&mut device.shortcut);
         }
         self.apps.normalise();
         *self != before

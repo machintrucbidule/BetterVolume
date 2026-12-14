@@ -21,6 +21,7 @@ mod bubble;
 mod clipboard;
 mod flyout;
 mod host;
+mod hotkeys;
 pub mod http;
 mod input;
 mod install;
@@ -51,6 +52,7 @@ mod wide;
 pub use appicon::app_icon;
 pub use autostart::{autostart_enabled, autostart_enabled_for, set_autostart};
 pub use host::{run, Event, Shell, ShellConfig, TrayActivation};
+pub use hotkeys::{shortcut_caps, Hotkey, HotkeyTarget};
 pub use install::{
     end_running_instance, folder_usable, install, install_folder, installed, launch,
     remove_entries, remove_files_after_exit, running_installed, InstallError, Installed,

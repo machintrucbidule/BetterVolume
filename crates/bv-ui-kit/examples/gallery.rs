@@ -616,7 +616,7 @@ fn settings_windows(gfx: &Graphics, out: &Path) {
     use bv_ui_kit::controls::settings::{
         Block, Button, Card, CardControl, CloseQuestion, DeviceRow, DeviceTexts, NavEntry, Notice,
         PageKey, Question, RowPicture, SettingKey, SettingsContent, SettingsKey, SettingsView,
-        Severity, TextField,
+        Severity, ShortcutCapture, ShortcutShown, ShortcutTexts, TextField,
     };
     std::fs::create_dir_all(out.join("settings")).expect("settings folder");
     let toggle =
@@ -651,6 +651,7 @@ fn settings_windows(gfx: &Graphics, out: &Path) {
         close_question: None,
         question: None,
         reveal: None,
+        shortcuts: Default::default(),
         blocks: vec![
             card(1, Icon::Power, "Lancer au démarrage de Windows", "BetterVolume démarre discrètement près de l’horloge", toggle(true)),
             card(2, Icon::Language, "Langue", "Automatique suit la langue d’affichage de Windows, avec l’anglais si elle n’est pas disponible", choice(&["Automatique (Français)", "English", "Français"], 0)),
@@ -686,6 +687,7 @@ fn settings_windows(gfx: &Graphics, out: &Path) {
             hidden,
             renamable: true,
             forgettable: !connected,
+            shortcut: None,
         })
     };
     let devices = SettingsContent {
@@ -750,6 +752,7 @@ fn settings_windows(gfx: &Graphics, out: &Path) {
             hidden,
             renamable: false,
             forgettable,
+            shortcut: None,
         })
     };
     let applications = SettingsContent {
@@ -886,10 +889,93 @@ fn settings_windows(gfx: &Graphics, out: &Path) {
         }),
         ..general.clone()
     };
+    // Shortcuts (FR-140 to FR-142): the panel card, the rows, the dialog.
+    let caps = |keys: &[&str]| keys.iter().map(|k| (*k).to_owned()).collect::<Vec<_>>();
+    let shown = |keys: &[&str], value: Option<u32>, title: &str, broken: bool| ShortcutShown {
+        caps: caps(keys),
+        value,
+        broken,
+        dialog_title: title.into(),
+    };
+    let shortcut_texts = ShortcutTexts {
+        win_key: "Win".into(),
+        edit: "Modifier le raccourci".into(),
+        none: "Aucun".into(),
+        prompt: "Appuyez sur la combinaison voulue. Elle doit contenir Ctrl, Alt ou Win.".into(),
+        save: "Enregistrer".into(),
+        remove: "Supprimer".into(),
+        cancel: "Annuler".into(),
+        ours: "Un autre raccourci de BetterVolume utilise déjà cette combinaison. Choisissez-en une autre.".into(),
+        taken: "Windows ou un autre programme utilise déjà cette combinaison. Choisissez-en une autre.".into(),
+        in_use: vec![0x556, 0x331, 0x332],
+    };
+    let panel = |broken: bool| {
+        let help = if broken {
+            "Ouvre ou ferme le panneau de BetterVolume depuis n’importe où. Ne fonctionne pas : un autre programme utilise cette combinaison"
+        } else {
+            "Ouvre ou ferme le panneau de BetterVolume depuis n’importe où"
+        };
+        card(
+            30,
+            Icon::Keyboard,
+            "Raccourci du panneau",
+            help,
+            CardControl::Shortcut(shown(
+                &["Win", "Alt", "V"],
+                Some(0x556),
+                "Raccourci du panneau",
+                broken,
+            )),
+        )
+    };
+    let general_shortcut = SettingsContent {
+        shortcuts: shortcut_texts.clone(),
+        blocks: vec![
+            Block::Header("Panneau et notifications".into()),
+            panel(false),
+            card(
+                31,
+                Icon::PanelHeight,
+                "Hauteur du panneau",
+                "S’adapte au contenu ou occupe toute la hauteur de l’écran",
+                choice(&["Selon le contenu", "Toute la hauteur"], 0),
+            ),
+            Block::Header("Raccourci qui ne fonctionne pas".into()),
+            panel(true),
+        ],
+        ..general.clone()
+    };
+    let with_shortcut = |block: &Block, keys: &[&str], value: Option<u32>, title: &str| match block
+    {
+        Block::Device(row) => Block::Device(DeviceRow {
+            shortcut: Some(shown(keys, value, title, false)),
+            ..row.clone()
+        }),
+        other => other.clone(),
+    };
+    let devices_shortcut = SettingsContent {
+        shortcuts: shortcut_texts.clone(),
+        blocks: vec![
+            Block::Text("Faites glisser une ligne pour changer l’ordre (ou Alt+Haut / Alt+Bas). Cliquez sur l’icône pour la changer, sur le clavier pour choisir un raccourci, sur le crayon pour renommer, sur l’œil pour masquer le périphérique dans le panneau.".into()),
+            devices.blocks[1].clone(),
+            with_shortcut(&devices.blocks[2], &["Ctrl", "Alt", "1"], Some(0x331), "Raccourci de Enceintes bureau"),
+            with_shortcut(&devices.blocks[3], &["Ctrl", "Alt", "2"], Some(0x332), "Raccourci de Casque"),
+            with_shortcut(&devices.blocks[4], &[], None, "Raccourci de TV salon"),
+            with_shortcut(&devices.blocks[5], &[], None, "Raccourci de Écran droit"),
+            devices.blocks[6].clone(),
+            with_shortcut(&devices.blocks[7], &[], None, "Raccourci de Micro USB"),
+        ],
+        ..devices.clone()
+    };
     for (mode, mode_name) in [(ThemeMode::Dark, "dark"), (ThemeMode::Light, "light")] {
         let mut theme = theme(mode);
         theme.window.mica = false;
         for (name, content, keys) in [
+            ("raccourci-general", &general_shortcut, 0),
+            ("raccourci-saisie", &general_shortcut, 13),
+            ("raccourci-refus", &general_shortcut, 14),
+            ("raccourci-peripheriques", &devices_shortcut, 0),
+            ("raccourci-ligne", &devices_shortcut, 15),
             ("masquer-incident", &hiding, 0),
             ("question-icone", &asking, 0),
             ("homeassistant", &home, 0),
@@ -938,6 +1024,27 @@ fn settings_windows(gfx: &Graphics, out: &Path) {
                     }
                     9 => {
                         tab(&mut view, 11);
+                        view.key(SettingsKey::Enter, &measure);
+                    }
+                    // Shortcuts: the dialog of the panel card with a combination to save,
+                    // then refused; the dialog of a row, nothing pressed yet.
+                    13 | 14 => {
+                        tab(&mut view, 2);
+                        view.key(SettingsKey::Enter, &measure);
+                        let refused = keys == 14;
+                        let (keys, value) = if refused {
+                            (caps(&["Ctrl", "Alt", "1"]), 0x331)
+                        } else {
+                            (caps(&["Ctrl", "Maj", "S"]), 0xA53)
+                        };
+                        view.shortcut_pressed(ShortcutCapture {
+                            caps: keys,
+                            value: Some(value),
+                            taken: false,
+                        });
+                    }
+                    15 => {
+                        tab(&mut view, 3);
                         view.key(SettingsKey::Enter, &measure);
                     }
                     // Applications page: the bin of the first application.
@@ -995,6 +1102,14 @@ fn bubbles(gfx: &Graphics, out: &Path) {
                 icon: DeviceIcon::DeskMicrophone,
                 name: "Micro de bureau".into(),
                 kind: "Microphone · appels".into(),
+            },
+        ),
+        (
+            "non-connecte",
+            BubbleContent::Device {
+                icon: DeviceIcon::Headset,
+                name: "Casque".into(),
+                kind: "Non connecté".into(),
             },
         ),
         (

@@ -393,6 +393,14 @@ pub mod settings {
     pub const PICTURE_TEXT_GAPS: (f32, f32) = (16.0, 8.0);
     /// Confirmation flyout: width, padding.
     pub const CONFIRM: (f32, f32) = (320.0, 16.0);
+    /// Key caps of a shortcut (PowerToys shortcut control): height at 100 % text,
+    /// minimum width, horizontal padding, gap between two. Card size, then row size.
+    pub const KEY_CAP: (f32, f32, f32, f32) = (32.0, 32.0, 10.0, 4.0);
+    /// Key caps of a device row.
+    pub const KEY_CAP_SMALL: (f32, f32, f32, f32) = (24.0, 24.0, 7.0, 4.0);
+    /// Shortcut dialog: width, height of the area showing the keys pressed, gap between
+    /// its parts.
+    pub const SHORTCUT_DIALOG: (f32, f32, f32) = (360.0, 56.0, 12.0);
     /// Push buttons: height at 100 % text, horizontal padding, gap between two.
     pub const BUTTON: (f32, f32, f32) = (32.0, 12.0, 8.0);
     /// Space under a button row followed by more content (a list under its buttons).

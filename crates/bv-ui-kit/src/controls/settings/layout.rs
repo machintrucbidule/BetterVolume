@@ -4,7 +4,9 @@ use super::content::{Block, CardControl, PictureCard, SettingKey, SettingsConten
 use crate::controls::device_icon::DeviceIcon;
 use crate::controls::flyout::TextMeasure;
 use crate::tokens::settings as t;
-use crate::tokens::typography::{TextStyle, BODY, BODY_STRONG, CAPTION, SUBTITLE, TITLE};
+use crate::tokens::typography::{
+    TextStyle, BODY, BODY_STRONG, CAPTION, CAPTION_STRONG, SUBTITLE, TITLE,
+};
 use crate::{Rect, Size};
 
 /// Height of a control holding one line of `style`: its nominal height at 100 % text,
@@ -28,6 +30,8 @@ pub(crate) struct CardLayout {
     pub switch: Option<Rect>,
     /// The label of a toggle.
     pub switch_label: Option<Rect>,
+    /// The edit button of a shortcut (the caps fill the rest of `control`).
+    pub edit_button: Option<Rect>,
 }
 
 /// Where a device or application row and its parts are.
@@ -47,6 +51,10 @@ pub(crate) struct RowLayout {
     pub rename: Option<Rect>,
     pub visibility: Rect,
     pub forget: Option<Rect>,
+    /// The keyboard button of a row with a shortcut (FR-141).
+    pub shortcut: Option<Rect>,
+    /// Where its caps are (a row with a shortcut set).
+    pub caps: Option<Rect>,
 }
 
 /// The icon picker panel under a row.
@@ -177,9 +185,19 @@ impl Layout {
 }
 
 /// Size of the control of a card.
-fn control_size(control: &CardControl, measure: &dyn TextMeasure, text_scale: f32) -> Option<Size> {
+fn control_size(
+    control: &CardControl,
+    none: &str,
+    measure: &dyn TextMeasure,
+    text_scale: f32,
+) -> Option<Size> {
     match control {
         CardControl::None => None,
+        CardControl::Shortcut(shown) => {
+            let caps = caps_size(&shown.caps, none, false, measure, text_scale);
+            let (button, _, _) = t::ROW_BUTTON;
+            Some(Size::new(caps.width + 8.0 + button, caps.height.max(button)))
+        }
         CardControl::Toggle { on_label, off_label, .. } => {
             let label = measure.width(on_label, BODY).max(measure.width(off_label, BODY)).ceil();
             let (w, _) = t::TOGGLE;
@@ -287,7 +305,8 @@ pub(crate) fn layout(
                 let (with_icon, without_icon) = t::CARD_WRAP_THRESHOLD;
                 let threshold = if card.icon.is_some() { with_icon } else { without_icon };
                 let full_width = (x + width - pad_x - text_x).max(1.0);
-                let control = control_size(&card.control, measure, text_scale);
+                let control =
+                    control_size(&card.control, &content.shortcuts.none, measure, text_scale);
                 let wrapped = control.is_some() && width < threshold;
                 let control = control.map(|c| {
                     if wrapped {
@@ -361,6 +380,18 @@ pub(crate) fn layout(
                     control: control_rect,
                     switch,
                     switch_label,
+                    edit_button: match (&card.control, control_rect) {
+                        (CardControl::Shortcut(_), Some(r)) => {
+                            let (b, _, _) = t::ROW_BUTTON;
+                            Some(Rect::new(
+                                r.right() - b,
+                                (r.y + (r.height - b) / 2.0).round(),
+                                b,
+                                b,
+                            ))
+                        }
+                        _ => None,
+                    },
                 });
                 y += height + t::CARD_GAP;
             }
@@ -485,13 +516,26 @@ pub(crate) fn layout(
                 let (button, _, button_gap) = t::ROW_BUTTON;
                 let visibility =
                     Rect::new(rect.right() - pad_x - button, middle(button), button, button);
-                // Right to left: eye, pencil (renamable rows), bin (forgettable rows).
+                // Right to left: eye, pencil (renamable rows), keyboard (rows with a
+                // shortcut), bin (forgettable rows); the shortcut's caps left of them.
                 let left_of = |r: Rect| Rect { x: r.x - button_gap - button, ..r };
                 let rename = row.renamable.then(|| left_of(visibility));
-                let forget = row.forgettable.then(|| left_of(rename.unwrap_or(visibility)));
+                let shortcut =
+                    row.shortcut.is_some().then(|| left_of(rename.unwrap_or(visibility)));
+                let forget =
+                    row.forgettable.then(|| left_of(shortcut.or(rename).unwrap_or(visibility)));
                 let text_x = icon.right() + icon_after;
-                let leftmost = forget.or(rename).unwrap_or(visibility);
-                let text_right = leftmost.x - t::CARD_CONTROL_GAP;
+                let leftmost = forget.or(shortcut).or(rename).unwrap_or(visibility);
+                let caps = row.shortcut.as_ref().filter(|s| !s.caps.is_empty()).map(|s| {
+                    let size = caps_size(&s.caps, "", true, measure, text_scale);
+                    Rect::new(
+                        leftmost.x - t::CARD_CONTROL_GAP - size.width,
+                        middle(size.height),
+                        size.width,
+                        size.height,
+                    )
+                });
+                let text_right = caps.unwrap_or(leftmost).x - t::CARD_CONTROL_GAP;
                 let text_width = (text_right - text_x).max(1.0);
                 let text_top = middle(text_height);
                 laid.rows.push(RowLayout {
@@ -508,6 +552,8 @@ pub(crate) fn layout(
                     rename,
                     visibility,
                     forget,
+                    shortcut,
+                    caps,
                 });
                 y += height + t::CARD_GAP;
                 if extras.picker == Some(row.key) {
@@ -760,5 +806,155 @@ pub(crate) fn confirm(
         detail: (detail_rect, detail_lines),
         ok: ok_rect,
         cancel: cancel_rect,
+    }
+}
+
+/// Metrics of key caps: text style, height, minimum width, padding, gap.
+fn cap_metrics(small: bool, text_scale: f32) -> (TextStyle, f32, f32, f32, f32) {
+    let (style, (height, min_width, pad, gap)) =
+        if small { (CAPTION_STRONG, t::KEY_CAP_SMALL) } else { (BODY_STRONG, t::KEY_CAP) };
+    (style, grown(height, style, text_scale), min_width, pad, gap)
+}
+
+/// The size of a row of key caps; without caps, of the `none` text (Body).
+pub(crate) fn caps_size(
+    caps: &[String],
+    none: &str,
+    small: bool,
+    measure: &dyn TextMeasure,
+    text_scale: f32,
+) -> Size {
+    let (style, height, min_width, pad, gap) = cap_metrics(small, text_scale);
+    if caps.is_empty() {
+        return Size::new(measure.width(none, BODY).ceil(), height);
+    }
+    let width: f32 = caps
+        .iter()
+        .map(|c| (measure.width(c, style).ceil() + 2.0 * pad).max(min_width))
+        .sum::<f32>()
+        + gap * (caps.len() - 1) as f32;
+    Size::new(width, height)
+}
+
+/// The rectangles of key caps, right-aligned in `area` and centred vertically, and their
+/// text style.
+pub(crate) fn caps_rects(
+    caps: &[String],
+    area: Rect,
+    small: bool,
+    measure: &dyn TextMeasure,
+    text_scale: f32,
+) -> (Vec<Rect>, TextStyle) {
+    let (style, height, min_width, pad, gap) = cap_metrics(small, text_scale);
+    let total = caps_size(caps, "", small, measure, text_scale).width;
+    let mut x = (area.right() - total).round();
+    let y = (area.y + (area.height - height) / 2.0).round();
+    let rects = caps
+        .iter()
+        .map(|c| {
+            let width = (measure.width(c, style).ceil() + 2.0 * pad).max(min_width);
+            let rect = Rect::new(x, y, width, height);
+            x += width + gap;
+            rect
+        })
+        .collect();
+    (rects, style)
+}
+
+/// The parts of the shortcut dialog (FR-142).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ShortcutDialogLayout {
+    pub rect: Rect,
+    pub title: (Rect, u32),
+    pub prompt: (Rect, u32),
+    /// The area showing the keys pressed.
+    pub keys: Rect,
+    /// The error bar and its text, when the combination is refused.
+    pub error: Option<(Rect, Rect, u32)>,
+    pub save: Rect,
+    pub remove: Rect,
+    pub cancel: Rect,
+}
+
+/// The shortcut dialog of an edit button `anchor`: below it (above when there is no
+/// room), its right edge on the button's, kept inside the window, like the confirmation
+/// of a forget button.
+pub(crate) fn shortcut_dialog(
+    anchor: Rect,
+    [title, prompt]: [&str; 2],
+    error: Option<&str>,
+    buttons: [&str; 3],
+    window: Size,
+    measure: &dyn TextMeasure,
+    text_scale: f32,
+) -> ShortcutDialogLayout {
+    let line = |style: TextStyle| (style.line_height * text_scale).round();
+    let (width, keys_height, part_gap) = t::SHORTCUT_DIALOG;
+    let (_, pad) = t::CONFIRM;
+    let (_, button_pad, button_gap) = t::BUTTON;
+    // Wide enough for its three equal buttons (long labels, large text).
+    let widest = buttons.iter().map(|b| measure.width(b, BODY).ceil()).fold(0.0_f32, f32::max);
+    let needed = 3.0 * (widest + 2.0 * button_pad) + 2.0 * button_gap + 2.0 * pad;
+    let width = width.max(needed).min((window.width - 2.0 * t::LIST_MARGIN).max(200.0)).round();
+    let inner = width - 2.0 * pad;
+    let title_lines = measure.lines(title, BODY_STRONG, inner).clamp(1, 3);
+    let prompt_lines = measure.lines(prompt, BODY, inner).clamp(1, 6);
+    let (notice_icon, notice_gap) = t::NOTICE_ICON;
+    let error_inner = inner - 2.0 * 8.0 - notice_icon - notice_gap;
+    let error_lines = error.map(|e| measure.lines(e, CAPTION, error_inner).clamp(1, 4));
+    let (button_h, _, _) = t::BUTTON;
+    let button_h = grown(button_h, BODY, text_scale);
+    let keys_height = grown(keys_height, BODY_STRONG, text_scale);
+    let title_h = title_lines as f32 * line(BODY_STRONG);
+    let prompt_h = prompt_lines as f32 * line(BODY);
+    let error_h = error_lines.map_or(0.0, |l| l as f32 * line(CAPTION) + 16.0);
+    let height = pad
+        + title_h
+        + 8.0
+        + prompt_h
+        + part_gap
+        + keys_height
+        + error_lines.map_or(0.0, |_| 8.0 + error_h)
+        + 16.0
+        + button_h
+        + pad;
+    let x = (anchor.right() - width)
+        .min(window.width - t::LIST_MARGIN - width)
+        .max(t::LIST_MARGIN.min(window.width - width).max(0.0));
+    let below = anchor.bottom() + 4.0;
+    let y = if below + height + t::LIST_MARGIN <= window.height {
+        below
+    } else {
+        (anchor.y - 4.0 - height).max(t::LIST_MARGIN)
+    };
+    let rect = Rect::new(x, y.round(), width, height);
+    let title_rect = Rect::new(x + pad, rect.y + pad, inner, title_h);
+    let prompt_rect = Rect::new(x + pad, title_rect.bottom() + 8.0, inner, prompt_h);
+    let keys = Rect::new(x + pad, prompt_rect.bottom() + part_gap, inner, keys_height);
+    let error = error_lines.map(|lines| {
+        let bar = Rect::new(x + pad, keys.bottom() + 8.0, inner, error_h);
+        let text = Rect::new(
+            bar.x + 8.0 + notice_icon + notice_gap,
+            bar.y + 8.0,
+            error_inner,
+            lines as f32 * line(CAPTION),
+        );
+        (bar, text, lines)
+    });
+    let top = error.map_or(keys.bottom(), |(bar, _, _)| bar.bottom()) + 16.0;
+    // Three buttons sharing the width equally (WinUI flyout buttons).
+    let each = (inner - 2.0 * button_gap) / 3.0;
+    let save = Rect::new(x + pad, top, each, button_h);
+    let remove = Rect::new(save.right() + button_gap, top, each, button_h);
+    let cancel = Rect::new(remove.right() + button_gap, top, each, button_h);
+    ShortcutDialogLayout {
+        rect,
+        title: (title_rect, title_lines),
+        prompt: (prompt_rect, prompt_lines),
+        keys,
+        error,
+        save,
+        remove,
+        cancel,
     }
 }
