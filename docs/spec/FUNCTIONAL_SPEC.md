@@ -261,7 +261,8 @@ and notifications" (FR-140, FR-082, FR-055, FR-077).
 - **FR-142** Shortcut settings (FR-140, FR-141): a shortcut is shown as key caps; an
   edit button (the General card) or a keyboard button (a device row) opens a small
   dialog anchored to it, in the style of the forget confirmation (FR-089): press the
-  combination, it shows as it is pressed; it must contain Ctrl, Alt or Win (Shift may
+  combination (the dialog's text gives Ctrl + Alt + 1 as an example, kept on one
+  line), it shows as it is pressed; it must contain Ctrl, Alt or Win (Shift may
   be added) and one other key. Save is enabled only for a valid combination; Remove
   clears the shortcut; Cancel and Escape close without change. Refused, with an error
   bar in the dialog: a combination already used by another BetterVolume shortcut, or

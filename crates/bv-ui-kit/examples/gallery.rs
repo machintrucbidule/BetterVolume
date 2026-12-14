@@ -901,7 +901,7 @@ fn settings_windows(gfx: &Graphics, out: &Path) {
         win_key: "Win".into(),
         edit: "Modifier le raccourci".into(),
         none: "Aucun".into(),
-        prompt: "Appuyez sur la combinaison voulue. Elle doit contenir Ctrl, Alt ou Win.".into(),
+        prompt: "Appuyez sur la combinaison voulue, par exemple Ctrl\u{a0}+\u{a0}Alt\u{a0}+\u{a0}1. Elle doit contenir Ctrl, Alt ou Win.".into(),
         save: "Enregistrer".into(),
         remove: "Supprimer".into(),
         cancel: "Annuler".into(),
