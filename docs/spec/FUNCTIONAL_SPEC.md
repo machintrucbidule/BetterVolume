@@ -211,7 +211,7 @@ Wording: **must** = required for v1.
 
 The page is in four titled groups: "Startup and language" (FR-074, FR-075), "Devices"
 (FR-072, FR-076), "Icon next to the clock" (FR-078, FR-079, FR-073, FR-081) and "Panel
-and notifications" (FR-082, FR-055, FR-077).
+and notifications" (FR-082, FR-055, FR-077, FR-140).
 
 - **FR-072** Device-switch scope: "media and calls" (default) / "media only" / "calls only".
 - **FR-073** Wheel step: 1–10, default 2. Applies to tray icon and all sliders.
@@ -253,10 +253,23 @@ and notifications" (FR-082, FR-055, FR-077).
   gradient of the Windows accent colour, following accent changes at once; the devices
   of FR-011 in that gradient. In high contrast the icon keeps the Windows look. A choice
   already saved is kept.
+- **FR-140** Panel shortcut: a key combination that opens the flyout from anywhere, and
+  closes it when it is open, as a click on the tray icon does (FR-013). On by default
+  with Win+Alt+V; can be changed or cleared (field rules: FR-142). Works over windowed
+  and borderless full-screen applications; over an application in exclusive full-screen
+  mode Windows shows no window, so the flyout cannot be seen there.
+- **FR-142** Shortcut fields (FR-140, FR-141): click the field, then press the
+  combination; it must contain Ctrl, Alt or Win (Shift may be added) and one other key.
+  Escape cancels; a clear button empties the field. Refused with an inline message: a
+  combination already used by another BetterVolume shortcut, or one that Windows or a
+  running program already holds. A saved combination that another program took since
+  stays saved and its field says it does not work (no pop-up). Shortcuts cost nothing
+  while no key is pressed (no polling, NFR-01).
 
 ### 5.2 Devices
 - **FR-085** Two lists (outputs; inputs when microphone management is on), each row: drag
-  handle, icon, custom name, Windows name + availability as secondary text, rename, show/hide.
+  handle, icon, custom name, Windows name + availability as secondary text, rename,
+  shortcut (FR-141), show/hide.
 - **FR-086** Reorder by drag-and-drop and by keyboard. Order applies to flyout and Home Assistant.
 - **FR-087** Rename inline; empty name restores the Windows name. Duplicate display names
   are refused with an inline message (they must be unique for Home Assistant). Devices
@@ -267,6 +280,14 @@ and notifications" (FR-082, FR-055, FR-077).
 - **FR-089** Known but currently unavailable devices stay listed (marked as disconnected)
   so they can be configured, under the last name Windows gave them; each can be forgotten
   manually, after a confirmation.
+- **FR-141** Device shortcut: every device (outputs and inputs) can get its own key
+  combination, empty by default (field rules: FR-142). Pressing it from anywhere makes
+  that device the default one within the device-switch scope (FR-072), exactly as its
+  tile does, confirmed by the device-switch bubble (FR-105, FR-077). Already the
+  default device: nothing happens. Not connected: nothing changes and the bubble says
+  so (FR-107). Hidden devices keep a working shortcut; input shortcuts are inactive
+  while microphone management is off (FR-076). Works over every application, exclusive
+  full-screen included (the bubble may not be seen there).
 
 ### 5.6 Applications (shown in the navigation between Devices and Home Assistant)
 - **FR-096** One list of every application that has played sound on this PC, remembered
@@ -329,6 +350,9 @@ and notifications" (FR-082, FR-055, FR-077).
 - **FR-106** Not shown while the flyout is open (the flyout shows the change; this covers a
   switch made from a tile). Rapid successive changes replace the bubble content instead of
   stacking; the device and volume bubbles share one place.
+- **FR-107** When a device shortcut (FR-141) names a device that is not connected, the
+  bubble shows that device's icon and name with "Not connected" in place of its kind.
+  Shown even when the device-switch notification (FR-077) is off: it answers a key press.
 
 ## 8. Home Assistant integration (MQTT)
 
@@ -446,7 +470,7 @@ and notifications" (FR-082, FR-055, FR-077).
 
 ## 13. Out of scope for v1
 
-Global keyboard shortcuts · per-application volume in Home Assistant · routing individual
+Per-application volume in Home Assistant · routing individual
 applications to different devices · Windows 10 (beyond NFR-06: the app is neither
 designed nor tested for it) · right-to-left languages · code signing · silent
 auto-update.
