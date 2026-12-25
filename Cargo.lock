@@ -64,6 +64,7 @@ name = "bv-ui-kit"
 version = "2.5.0"
 dependencies = [
  "windows",
+ "windows-core",
  "windows-numerics",
 ]
 

@@ -25,6 +25,8 @@ pub fn paint_surface(canvas: &mut Canvas<'_>, theme: &Theme, size: Size) {
             // may show a few more rows than the frame it holds.
             canvas.clear(tint);
         }
+        // The whole material lies below the window's content.
+        Material::Indicator(_) => canvas.clear(crate::Color::TRANSPARENT),
         Material::Solid(color) => canvas.clear(color),
     }
     if theme.high_contrast {

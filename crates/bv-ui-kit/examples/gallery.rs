@@ -1097,8 +1097,8 @@ fn settings_windows(gfx: &Graphics, out: &Path) {
 }
 
 /// The bubble above the taskbar (FR-017, FR-105): volume and device-switch contents, both
-/// modes, 100/150/225 % and text 150 %. The rounded corners come from the window frame in
-/// the application; here they are cut over a desktop-like background.
+/// modes, 100/150/225 % and text 150 %, with its outline and shadow, over a desktop-like
+/// background.
 fn bubbles(gfx: &Graphics, out: &Path) {
     let folder = out.join("bulle");
     std::fs::create_dir_all(&folder).expect("bubble folder");
@@ -1150,13 +1150,18 @@ fn bubbles(gfx: &Graphics, out: &Path) {
         {
             for (label, content) in &contents {
                 let size = bubble::size(content, gfx, text_scale);
-                let (w, h) = size.to_pixels(scale);
+                let (w, h) = bubble::WindowLayout::new(size, scale).window();
+                let (w, h) = (w as u32, h as u32);
+                let window = gfx
+                    .rasterize(w, h, scale, text_scale, |c| {
+                        bubble::paint_window(c, &theme, content, size);
+                    })
+                    .expect("bubble");
+                let whole = Rect::new(0.0, 0.0, w as f32 / scale, h as f32 / scale);
                 let image = gfx
                     .rasterize(w, h, scale, text_scale, |c| {
                         c.clear(backdrop);
-                        c.clipped(Rect::from_size(size), |c| {
-                            bubble::paint(c, &theme, content, size);
-                        });
+                        c.image(&window, whole, 1.0);
                     })
                     .expect("bubble");
                 write_png(&folder.join(format!("bulle-{label}-{name}-{tag}.png")), &image);

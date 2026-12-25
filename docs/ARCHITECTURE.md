@@ -10,10 +10,10 @@ repository).
 | Language | **Rust** (stable, MSVC target), one native executable, no runtime |
 | Windows APIs | `windows` crate (Microsoft's official bindings): Win32, COM, WinRT where needed |
 | Windowing | Raw Win32 windows (popup flyout, standard settings window, hidden message window) |
-| Rendering | Direct2D + DirectWrite into a DXGI composition swap chain, presented through DirectComposition |
+| Rendering | Direct2D + DirectWrite into a DXGI composition swap chain, presented through DirectComposition; below it, for the bubble only, a Windows.UI.Composition effect (`bv-ui-kit/src/backend/acrylic.rs`) |
 | Rendering device | **Software rasteriser (WARP) by default**, hardware device as a fallback switch |
-| Animation | Popup entrance and exit: the whole window (frame and system material included) moved once per compositor frame for the duration of the transition only (`bv-shell/src/popup.rs`); composition animations for content motion inside a window |
-| Materials | DWM system backdrop + rounded corners + immersive dark mode attributes |
+| Animation | Popup entrance and exit: the whole window (frame and material included) moved once per compositor frame for the duration of the transition only (`bv-shell/src/popup.rs`); composition animations for content motion inside a window |
+| Materials | DWM system backdrop + rounded corners + immersive dark mode attributes; the bubble draws its own corners and shadow over the material of the Windows volume indicator (`bv-ui-kit/src/backend/acrylic.rs`) |
 | Audio | Core Audio COM APIs (device enumeration/notifications, endpoint volume, audio sessions, policy config for default-device switching) |
 | MQTT | Own MQTT 3.1.1 client in `bv-mqtt`: two threads per connection, no async runtime; encryption through Windows (Schannel via `native-tls`) |
 | Settings | One human-readable TOML file (`settings.toml`, strict subset read and written by `bv_core::settings::file`), atomic writes, corrupt file kept aside |

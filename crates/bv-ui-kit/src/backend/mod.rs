@@ -12,6 +12,7 @@
 //!   ~40 ms of the first opening every time.
 #![allow(unsafe_code)]
 
+mod acrylic;
 mod canvas;
 mod surface;
 
@@ -58,6 +59,7 @@ use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED,
 };
 
+pub use acrylic::{Place, WindowAcrylic};
 pub use canvas::{Canvas, Gradient, TextAlign};
 pub use surface::WindowSurface;
 

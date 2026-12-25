@@ -116,8 +116,25 @@ pub enum Material {
         /// Opaque colour used instead when Windows cannot draw the backdrop.
         fallback: Color,
     },
+    /// The material of the Windows volume indicator, drawn below the window's content by
+    /// the Windows compositor ([`WindowAcrylic`](crate::backend::WindowAcrylic)).
+    Indicator(IndicatorMaterial),
     /// An opaque background (transparency effects off, or high contrast).
     Solid(Color),
+}
+
+/// The values of the Windows acrylic brush: what lies behind, blurred, with its luminosity
+/// held near that of the tint, then tinted.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IndicatorMaterial {
+    /// The tint.
+    pub tint: Color,
+    /// How much of the tint's hue replaces that of what lies behind.
+    pub tint_opacity: f32,
+    /// How much of the tint's luminosity replaces that of what lies behind.
+    pub luminosity: f32,
+    /// Opaque colour used instead when the material cannot be drawn.
+    pub fallback: Color,
 }
 
 /// Every colour a control may use, resolved for one surface.
@@ -311,6 +328,7 @@ impl Theme {
             Material::Acrylic { fallback, .. } => {
                 Theme { material: Material::Solid(fallback), ..self }
             }
+            Material::Indicator(m) => Theme { material: Material::Solid(m.fallback), ..self },
             Material::Solid(_) => self,
         }
     }

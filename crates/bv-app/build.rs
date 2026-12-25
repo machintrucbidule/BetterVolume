@@ -37,6 +37,7 @@ fn main() {
     // resolved before `main` from the folder of the executable first.
     for library in [
         "bcryptprimitives.dll",
+        "coremessaging.dll",
         "d2d1.dll",
         "d3d11.dll",
         "dcomp.dll",

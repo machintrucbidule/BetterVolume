@@ -10,7 +10,7 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use bv_ui_kit::controls::bubble::{self, BubbleContent};
+use bv_ui_kit::controls::bubble::{self, BubbleContent, WindowLayout};
 use bv_ui_kit::motion::{Transition, BUBBLE_CLOSE, BUBBLE_FRAME_MS, BUBBLE_OPEN};
 use bv_ui_kit::tokens::bubble::{GAP, SHOWN_MS};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -63,6 +63,13 @@ fn rises(animations: bool, fullscreen: bool) -> bool {
     animations && !fullscreen
 }
 
+/// Top-left corner of the bubble's window: the bubble itself, not its surroundings, is
+/// `gap` pixels above the bottom of the usable area.
+fn window_origin(body: &WindowLayout, layout: &Layout, gap: i32) -> (i32, i32) {
+    let (x, y) = bubble_origin(body.body, &layout.area, gap);
+    (x - body.margin, y - body.margin)
+}
+
 impl Shell {
     /// Shows `content` in the bubble, or replaces what it shows (FR-106: no stacking),
     /// and keeps it about two seconds from now. Nothing is shown while the flyout is open
@@ -80,7 +87,9 @@ impl Shell {
         }
         let Some(popup) = self.bubble_window() else { return };
         let Some(graphics) = self.graphics() else { return };
-        let theme = popup.apply_theme(bubble::theme(self.theme()));
+        let theme = bubble::theme(self.theme());
+        let paused = crate::appearance::translucency_paused();
+        let theme = popup.apply_theme(if paused { theme.opaque() } else { theme });
         // A shown bubble whose surface was dropped (graphics objects rebuilt) starts over.
         if popup.is_visible() && !popup.has_surface() {
             self.hide_bubble();
@@ -93,13 +102,14 @@ impl Shell {
         };
         let scale = layout.scale;
         let size_dip = bubble::size(&content, &graphics, theme.text_scale);
-        let size =
-            ((size_dip.width * scale).round() as i32, (size_dip.height * scale).round() as i32);
-        // Truncated: 14 DIP at 225 % is 31 px, as measured on the Windows indicator.
-        let gap = (GAP * scale) as i32;
-        let target = bubble_origin(size, &layout.area, gap);
-        let paint =
-            |c: &mut bv_ui_kit::backend::Canvas<'_>| bubble::paint(c, &theme, &content, size_dip);
+        let body = WindowLayout::new(size_dip, scale);
+        // The window holds the bubble and, around it, its outline and shadow.
+        let size = body.window();
+        popup.set_body(body.margin, body.radius);
+        let target = window_origin(&body, &layout, (GAP * scale) as i32);
+        let paint = |c: &mut bv_ui_kit::backend::Canvas<'_>| {
+            bubble::paint_window(c, &theme, &content, size_dip)
+        };
         let motion = self.bubble_state.borrow().motion;
         if visible {
             // Painted without window messages, then moved and sized in one step.
@@ -292,7 +302,7 @@ impl Shell {
             Some(_) => drop(self.bubble_popup.borrow_mut().take()),
             None => {}
         }
-        match Popup::create_passive_framed(self.window, BUBBLE_CLASS) {
+        match Popup::create_passive_layered(self.window, BUBBLE_CLASS) {
             Ok(popup) => {
                 let popup = Rc::new(popup);
                 *self.bubble_popup.borrow_mut() = Some(popup.clone());
@@ -312,6 +322,21 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::placement::ScreenRect;
+
+    #[test]
+    fn the_bubble_itself_keeps_the_gap_and_the_centre() {
+        let area = ScreenRect::new(0, 0, 3840, 2052);
+        let monitor = ScreenRect::new(0, 0, 3840, 2160);
+        let layout = Layout { monitor, area, edge: EDGE, scale: 2.25, rtl: false, taskbar: None };
+        let body = WindowLayout::new(bv_ui_kit::Size::new(192.0, 47.0), layout.scale);
+        let (x, y) = window_origin(&body, &layout, 32);
+        let (width, height) = body.window();
+        assert_eq!(x + width / 2, 1920);
+        assert_eq!(y + height - body.margin, 2052 - 32);
+        // The shadow stops above the taskbar.
+        assert!(y + height <= area.bottom);
+    }
 
     #[test]
     fn the_bubble_rises_from_the_bottom_with_animations_on() {

@@ -11,13 +11,14 @@ use windows::Win32::Graphics::Gdi::{
     GetSysColor, COLOR_BTNFACE, COLOR_BTNTEXT, COLOR_GRAYTEXT, COLOR_HIGHLIGHT,
     COLOR_HIGHLIGHTTEXT, COLOR_HOTLIGHT, COLOR_WINDOW, COLOR_WINDOWTEXT, SYS_COLOR_INDEX,
 };
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::{
     RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD,
 };
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    GetSystemMetrics, SystemParametersInfoW, SM_REMOTESESSION, SPI_GETCLIENTAREAANIMATION,
+    SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
 };
 
 const PERSONALIZE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
@@ -39,6 +40,16 @@ pub fn read() -> ThemeInputs {
         animations: animations(),
         text_scale: text_scale(dword(ACCESSIBILITY, w!("TextScaleFactor"))),
     }
+}
+
+/// Whether Windows replaces its own translucent surfaces with plain colours for now,
+/// whatever the transparency setting: energy saver on, or a remote session.
+pub(crate) fn translucency_paused() -> bool {
+    let mut power = SYSTEM_POWER_STATUS::default();
+    // SAFETY: plain query filling a structure of ours.
+    let saving = unsafe { GetSystemPowerStatus(&mut power) }.is_ok() && power.SystemStatusFlag == 1;
+    // SAFETY: plain query.
+    saving || unsafe { GetSystemMetrics(SM_REMOTESESSION) } != 0
 }
 
 /// The accent palette Windows stores: eight RGBA entries, lightest to darkest shade

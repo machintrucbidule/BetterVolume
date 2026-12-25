@@ -34,6 +34,7 @@ animation effects, text scaling.
 - **Material**: translucent system backdrop (DWM transient window) plus a tint layer
   (dark: `#202020` at 45 %, light: `#F3F3F3` at 35 %) approaching the darker material of
   the system flyouts. Opaque (`#202020` / `#EEEEEE`) when transparency effects are off.
+  The bubble has another one, that of the Windows volume indicator (§18).
 - **High contrast**: only the user's system colours, opaque surfaces, solid outlines; a
   black high-contrast theme counts as dark.
 - **Text scaling** 100–225 % enlarges text and the rows holding it; icons keep their size.
@@ -441,20 +442,25 @@ real text measures).
 Metrics measured on the Windows 11 volume indicator at 225 %: same place, size,
 glyph, bar and number to the pixel.
 
-- Window: passive (no focus, layered and transparent to clicks), Windows frame for the
-  rounded corners (8) and the shadow, frame outline removed (the indicator has none).
-  Material and tint of the flyout and the menu (§2), so what lies behind shows through,
-  blurred. Windows draws the material of an inactive window as a plain colour and the
-  bubble is never active: its frame is marked active when the window is created. Solid
-  `controls.solid` (`#2C2C2C` dark, `#F9F9F9` light, the colours the indicator itself falls
-  back to) when transparency effects are off or the material is refused; if Windows itself
-  draws a plain colour instead (energy saver), that colour under the tint; shell theme
-  (system mode); high contrast: system colours and an outline.
-- Place: bottom centre of the usable area of the taskbar's monitor, 14 DIP above its
-  bottom (truncated to pixels: 31 px at 225 %, as measured), whatever the taskbar
+- Window: passive (no focus, layered and transparent to clicks), 13 DIP larger than the
+  bubble on each side; Windows' frame draws nothing (its shadow is darker than the
+  indicator's). Around the bubble: outline 1 DIP, black 20 %, then a shadow, black 26.5 %
+  (dark) or 14 % (light), 8 DIP down, blur of standard deviation 6.2 DIP. Corners 8.
+- Material: that of the indicator itself (`Material::Indicator`), drawn below the content by
+  the Windows compositor (`backend/acrylic.rs`): what lies behind, blurred (30 DIP), its
+  luminosity held near the tint's, then tinted: `#2C2C2C`, tint 15 %, luminosity 96 % (dark),
+  `#FCFCFC`, 0 %, 85 % (light), then 2 % of mid grey (the mean of the Windows grain). Over
+  colourless backgrounds it looks like a plain grey, as the indicator does. Compared with the
+  indicator over the same colours: within 3 levels out of 255.
+- Solid `controls.solid` (`#2C2C2C` dark, `#F9F9F9` light, the colours the indicator falls
+  back to) when transparency effects are off, energy saver is on, the session is remote or
+  the material cannot be drawn (before Windows 11 22H2 it is not tried); shell theme (system mode); high contrast: system colours and
+  a solid outline, no shadow.
+- Place: bottom centre of the usable area of the taskbar's monitor, 14.5 DIP above its
+  bottom (truncated to pixels: 32 px at 225 %, as measured), whatever the taskbar
   position: above a bottom taskbar, above the screen's bottom edge with a taskbar at the
   top or on a side, as the Windows indicator does. It always rises from the bottom edge.
-- Volume content: 192 × 48 at 100 % text (the height grows with the text, the width with
+- Volume content: 192 × 47 at 100 % text (the height grows with the text, the width with
   the number); volume glyph 16 at x 13 (the Windows step glyph, muted included), text
   colour; level bar from x 42, 110 long, 4 thick, rounded: accent up to the level,
   slider track colour after (no thumb); number in body text, right-aligned 12 from the

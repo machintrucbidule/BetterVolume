@@ -12,28 +12,27 @@
 use std::cell::{Cell, RefCell};
 use std::time::Instant;
 
-use bv_ui_kit::backend::{Canvas, Graphics, GraphicsError, WindowSurface};
+use bv_ui_kit::backend::{Canvas, Graphics, GraphicsError, Place, WindowAcrylic, WindowSurface};
 use bv_ui_kit::motion::Transition;
 use bv_ui_kit::theme::Material;
 use bv_ui_kit::tokens::popup::ROUND_CORNERS;
 use bv_ui_kit::{Theme, ThemeMode};
 use windows::core::{w, BOOL, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND};
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmFlush, DwmSetWindowAttribute, DWMSBT_NONE,
-    DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_SYSTEMBACKDROP_TYPE,
-    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
-    DWMWINDOWATTRIBUTE,
+    DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND, DWMWINDOWATTRIBUTE,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, IsWindow, IsWindowVisible,
-    LoadCursorW, RegisterClassW, SetForegroundWindow, SetLayeredWindowAttributes,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA, WINDOW_EX_STYLE, WM_NCACTIVATE,
-    WNDCLASSW, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DestroyWindow, GetForegroundWindow, IsWindow, IsWindowVisible, LoadCursorW,
+    RegisterClassW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA, WINDOW_EX_STYLE, WNDCLASSW, WNDPROC,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::placement::{hidden_origin, lerp, visible_part, Edge};
@@ -100,6 +99,12 @@ pub(crate) enum Unfocused<'a> {
 pub(crate) struct Popup {
     window: HWND,
     surface: RefCell<Option<WindowSurface>>,
+    /// The material of the Windows volume indicator, below the surface (the bubble).
+    acrylic: RefCell<Option<WindowAcrylic>>,
+    /// That material failed once in this window: not tried again.
+    acrylic_failed: Cell<bool>,
+    /// Room around that material in the window, and the radius of its corners (pixels).
+    body: Cell<(i32, f32)>,
     /// Final position and size of the last showing, in physical pixels.
     origin: Cell<(i32, i32)>,
     size: Cell<(i32, i32)>,
@@ -119,23 +124,14 @@ impl Popup {
         Popup::create_with(owner, TOOLTIP_CLASS, WS_EX_TRANSPARENT | WS_EX_NOACTIVATE, false)
     }
 
-    /// Creates a passive window (no focus, clicks pass through) with the Windows frame:
-    /// rounded corners and shadow drawn by the system (the bubble).
-    /// Without the frame's outline (the Windows volume indicator has none). Layered as
-    /// well: only a layered window lets clicks through to other programs' windows.
-    pub fn create_passive_framed(owner: HWND, class: PCWSTR) -> windows::core::Result<Popup> {
+    /// Creates a passive window (no focus) for the bubble, which draws its own corners,
+    /// outline and shadow. Layered as well: only a layered window lets clicks through to
+    /// other programs' windows.
+    pub fn create_passive_layered(owner: HWND, class: PCWSTR) -> windows::core::Result<Popup> {
         let extra = WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_LAYERED;
-        let popup = Popup::create_with(owner, class, extra, true)?;
-        // SAFETY: our own window; fully opaque layering (the content decides the pixels);
-        // the border colour attribute takes a COLORREF.
-        unsafe {
-            SetLayeredWindowAttributes(popup.window, COLORREF(0), 255, LWA_ALPHA)?;
-            set_attribute(popup.window, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE);
-            // Windows draws the translucent material of an inactive window as a plain
-            // colour, and this one is never activated: its frame is marked active, once
-            // (only an activation change would undo it). The focus does not move.
-            DefWindowProcW(popup.window, WM_NCACTIVATE, WPARAM(1), LPARAM(0));
-        }
+        let popup = Popup::create_with(owner, class, extra, false)?;
+        // SAFETY: our own window; fully opaque layering (the content decides the pixels).
+        unsafe { SetLayeredWindowAttributes(popup.window, COLORREF(0), 255, LWA_ALPHA) }?;
         Ok(popup)
     }
 
@@ -190,6 +186,9 @@ impl Popup {
         Ok(Popup {
             window,
             surface: RefCell::new(None),
+            acrylic: RefCell::new(None),
+            acrylic_failed: Cell::new(false),
+            body: Cell::new((0, 0.0)),
             origin: Cell::new((0, 0)),
             size: Cell::new((1, 1)),
             scale: Cell::new(1.0),
@@ -218,7 +217,9 @@ impl Popup {
 
     /// The frame follows the theme: dark or light frame and material, or opaque. Returns
     /// the theme to paint with: opaque if Windows refused the translucent material (older
-    /// builds, policies), so the popup never ends up see-through.
+    /// builds, policies), so the popup never ends up see-through. The indicator's material
+    /// needs the same builds (those that know the backdrop attribute): on older ones, what
+    /// it shows is not verified.
     pub fn apply_theme(&self, theme: Theme) -> Theme {
         let dark = BOOL::from(theme.mode == ThemeMode::Dark);
         let translucent = matches!(theme.material, Material::Acrylic { .. });
@@ -233,7 +234,38 @@ impl Popup {
             unsafe { set_attribute(self.window, DWMWA_SYSTEMBACKDROP_TYPE, &DWMSBT_NONE) };
             return theme.opaque();
         }
+        let mut acrylic = self.acrylic.borrow_mut();
+        let Material::Indicator(material) = theme.material else {
+            *acrylic = None;
+            return theme;
+        };
+        if !accepted || self.acrylic_failed.get() {
+            return theme.opaque();
+        }
+        let drawn = match acrylic.as_mut() {
+            Some(acrylic) => acrylic.set(material),
+            None => {
+                WindowAcrylic::new(self.window.0 as isize, material).map(|new| *acrylic = Some(new))
+            }
+        };
+        if let Err(error) = drawn {
+            self.give_up_acrylic(&mut acrylic, &error);
+            return theme.opaque();
+        }
         theme
+    }
+
+    /// The material failed: the bubble stays solid from its next showing on.
+    fn give_up_acrylic(&self, acrylic: &mut Option<WindowAcrylic>, error: &GraphicsError) {
+        crate::log::error(&format!("translucent material not drawn: {error}"));
+        *acrylic = None;
+        self.acrylic_failed.set(true);
+    }
+
+    /// Where the material of the Windows volume indicator goes: `margin` pixels inside the
+    /// window's edges, with corners of `radius` pixels. Applied when the window is placed.
+    pub fn set_body(&self, margin: i32, radius: f32) {
+        self.body.set((margin, radius));
     }
 
     /// Sizes the surface (physical pixels) and paints it.
@@ -520,6 +552,22 @@ impl Popup {
         if let Some(surface) = self.surface.borrow_mut().as_mut() {
             let _ = surface.set_offset(graphics, offset.0, offset.1);
         }
+        let mut acrylic = self.acrylic.borrow_mut();
+        if let Some(shown) = acrylic.as_mut() {
+            let (margin, radius) = self.body.get();
+            let (width, height) = self.size.get();
+            let arranged = shown.arrange(Place {
+                origin: (offset.0 + margin, offset.1 + margin),
+                size: (width - 2 * margin, height - 2 * margin),
+                radius,
+                scale: self.scale.get(),
+            });
+            if let Err(error) = arranged {
+                self.give_up_acrylic(&mut acrylic, &error);
+            }
+        }
+        // Released before the call below, which sends window messages.
+        drop(acrylic);
         // SAFETY: our own window; the taskbar handle is only used as a z-order anchor.
         let _ = unsafe {
             SetWindowPos(
@@ -564,6 +612,9 @@ impl Popup {
 
 impl Drop for Popup {
     fn drop(&mut self) {
+        // What draws in the window goes first.
+        drop(self.acrylic.take());
+        self.drop_surface();
         // SAFETY: our own window, destroyed once, on its thread.
         let _ = unsafe { DestroyWindow(self.window) };
     }
@@ -583,8 +634,11 @@ unsafe fn set_attribute<T>(window: HWND, attribute: DWMWINDOWATTRIBUTE, value: &
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::Foundation::LRESULT;
-    use windows::Win32::UI::WindowsAndMessaging::{GetWindowInfo, WINDOWINFO};
+    use bv_ui_kit::controls::bubble;
+    use bv_ui_kit::theme::IndicatorMaterial;
+    use bv_ui_kit::ThemeInputs;
+    use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::DefWindowProcW;
 
     use super::*;
 
@@ -599,16 +653,38 @@ mod tests {
     }
 
     #[test]
-    fn the_bubble_frame_counts_as_active_without_the_focus() {
+    fn windows_accepts_the_material_of_its_volume_indicator() {
         register_classes(Some(procedure)).unwrap();
-        let popup = Popup::create_passive_framed(HWND::default(), BUBBLE_CLASS).unwrap();
-        let mut info =
-            WINDOWINFO { cbSize: size_of::<WINDOWINFO>() as u32, ..WINDOWINFO::default() };
-        // SAFETY: our own window; the structure carries its size.
-        unsafe { GetWindowInfo(popup.window(), &mut info) }.unwrap();
-        // WS_ACTIVECAPTION: otherwise Windows draws a plain colour for the material.
-        assert_eq!(info.dwWindowStatus, 1);
-        // SAFETY: plain query.
-        assert_ne!(unsafe { GetForegroundWindow() }, popup.window());
+        let popup = Popup::create_passive_layered(HWND::default(), BUBBLE_CLASS).unwrap();
+        // Twice: a window that lost the material (transparency turned off) takes it again.
+        for _ in 0..2 {
+            for system_mode in [ThemeMode::Dark, ThemeMode::Light] {
+                let inputs = ThemeInputs { system_mode, transparency: true, ..Default::default() };
+                let Material::Indicator(material) = bubble::theme(Theme::shell(&inputs)).material
+                else {
+                    panic!("the bubble is translucent")
+                };
+                let mut acrylic = WindowAcrylic::new(popup.window.0 as isize, material).unwrap();
+                for scale in [1.0, 2.25] {
+                    let place =
+                        Place { origin: (13, 13), size: (192, 47), radius: 7.0 * scale, scale };
+                    acrylic.arrange(place).unwrap();
+                }
+                // Shown while Windows changes mode: painted again, not only kept.
+                let changed = IndicatorMaterial { luminosity: 0.5, ..material };
+                acrylic.set(changed).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_material_leaves_the_bubble_solid() {
+        register_classes(Some(procedure)).unwrap();
+        let popup = Popup::create_passive_layered(HWND::default(), BUBBLE_CLASS).unwrap();
+        popup.acrylic_failed.set(true);
+        let inputs = ThemeInputs { transparency: true, ..Default::default() };
+        let theme = bubble::theme(Theme::shell(&inputs));
+        assert_eq!(popup.apply_theme(theme).material, theme.opaque().material);
+        assert!(popup.acrylic.borrow().is_none());
     }
 }

@@ -131,6 +131,14 @@ impl Canvas<'_> {
         self.text_scale
     }
 
+    /// Pixels per DIP of the surface drawn on.
+    pub fn scale(&self) -> f32 {
+        let (mut x, mut y) = (0.0, 0.0);
+        // SAFETY: plain query filling two values of ours.
+        unsafe { self.target.GetDpi(&mut x, &mut y) };
+        x / 96.0
+    }
+
     /// Replaces every pixel with `c` (transparent included).
     pub fn clear(&mut self, c: Color) {
         // SAFETY: plain call inside BeginDraw/EndDraw.

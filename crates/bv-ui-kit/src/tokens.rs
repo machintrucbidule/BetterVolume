@@ -42,7 +42,7 @@ pub mod typography {
 /// Popup surfaces (flyout, menu).
 pub mod popup {
     /// Corner radius of popups: the radius of the Windows "round" window corners, which
-    /// the frame draws (`bv-shell` asks Windows for those corners).
+    /// the frame draws (`bv-shell` asks Windows for those corners); the bubble draws its own.
     pub const CORNER_RADIUS: f32 = 8.0;
     /// Whether popups have the Windows round corners (of [`CORNER_RADIUS`]) or square ones.
     pub const ROUND_CORNERS: bool = true;
@@ -439,12 +439,30 @@ pub mod settings {
 /// The bubble above the taskbar (FR-017, FR-105): metrics measured on the
 /// Windows 11 volume indicator.
 pub mod bubble {
+    /// Material in dark mode, the values of the Windows indicator's own brush: tint, tint
+    /// opacity, luminosity opacity.
+    pub const MATERIAL_DARK: (u32, f32, f32) = (0x2C2C2C, 0.15, 0.96);
+    /// The same in light mode.
+    pub const MATERIAL_LIGHT: (u32, f32, f32) = (0xFCFCFC, 0.0, 0.85);
+    /// Width of the outline around the bubble (outside its size).
+    pub const OUTLINE: f32 = 1.0;
+    /// Opacity of that outline, black, over what lies behind.
+    pub const OUTLINE_OPACITY: f32 = 0.2;
+    /// Shadow around the bubble, black: distance down, standard deviation of its blur, how
+    /// much smaller than the outline it is on each side.
+    pub const SHADOW: (f32, f32, f32) = (8.0, 6.2, 1.8);
+    /// Opacity of the shadow in dark mode and in light mode.
+    pub const SHADOW_OPACITY: (f32, f32) = (0.265, 0.14);
+    /// Room for the outline and the shadow on each side of the bubble, in its window. Less
+    /// than [`GAP`], so the shadow stops above the taskbar: cut there, a little before its
+    /// natural end, as that of the Windows indicator is.
+    pub const MARGIN: f32 = 13.0;
     /// Height of the volume bubble at 100 % text (it grows with the text).
-    pub const HEIGHT: f32 = 48.0;
+    pub const HEIGHT: f32 = 47.0;
     /// Width of the volume bubble at 100 % text.
     pub const WIDTH: f32 = 192.0;
     /// Gap between the bubble and the taskbar.
-    pub const GAP: f32 = 14.0;
+    pub const GAP: f32 = 14.5;
     /// Space between the left and right edges and the content.
     pub const PADDING_X: f32 = 12.0;
     /// Left edge of the volume glyph, and its size.
