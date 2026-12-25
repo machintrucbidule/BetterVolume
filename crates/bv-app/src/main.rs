@@ -56,10 +56,12 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bv_audio::Engine;
+use bv_audio::{Engine, Flow};
 use bv_core::i18n::{Language, Msg};
 use bv_core::settings::{Settings, WindowPlacement};
 use bv_shell::{Event, MenuLine, Shell, ShellConfig, SingleInstance, SystemPage, WindowPlace};
+use bv_ui_kit::controls::flyout::{DeviceTile, ItemKey};
+use bv_ui_kit::controls::menu::MenuIcon;
 use bv_ui_kit::icons::Icon;
 
 use crate::app::ha::{Farewell, MqttLink, Platform};
@@ -70,20 +72,36 @@ use bv_core::package::Kind;
 /// Entries of the tray context menu.
 #[derive(Clone, Copy)]
 enum MenuAction {
+    /// Switch to an output.
+    Output(ItemKey),
     Open(SystemPage),
     Settings,
     Quit,
 }
 
-/// The tray context menu (FR-100).
-fn menu(language: Language) -> Vec<MenuLine<MenuAction>> {
-    let item = |value, icon, label: Msg, enabled| MenuLine::Item {
+/// The tray context menu (FR-100): the outputs, as the flyout shows them, then the commands.
+fn menu(language: Language, outputs: Vec<DeviceTile>) -> Vec<MenuLine<MenuAction>> {
+    let item = |value, icon: Icon, label: Msg, enabled| MenuLine::Item {
         value,
-        icon,
+        icon: icon.into(),
         label: language.text(label).to_owned(),
         enabled,
+        checked: None,
     };
-    vec![
+    let mut lines: Vec<_> = outputs
+        .into_iter()
+        .map(|output| MenuLine::Item {
+            value: MenuAction::Output(output.key),
+            icon: MenuIcon::Device(output.icon),
+            label: output.name,
+            enabled: true,
+            checked: Some(output.current),
+        })
+        .collect();
+    if !lines.is_empty() {
+        lines.push(MenuLine::Separator);
+    }
+    lines.extend([
         item(
             MenuAction::Open(SystemPage::SoundSettings),
             Icon::SoundSettings,
@@ -101,7 +119,8 @@ fn menu(language: Language) -> Vec<MenuLine<MenuAction>> {
         item(MenuAction::Settings, Icon::Settings, Msg::MenuSettings, true),
         MenuLine::Separator,
         item(MenuAction::Quit, Icon::Quit, Msg::MenuQuit, true),
-    ]
+    ]);
+    lines
 }
 
 /// Shows the current state in the flyout, if it is open (nothing is built otherwise).
@@ -563,14 +582,22 @@ fn main() -> ExitCode {
                 // Posted when the flyout hid: an opening handled since then wins.
                 Event::FlyoutClosed if !shell.flyout_visible() => app.flyout_closed(),
                 Event::FlyoutClosed => {}
-                Event::TrayMenu { x, y } => match shell.popup_menu(&menu(app.language()), x, y) {
-                    Some(MenuAction::Open(page)) => {
-                        page.open();
+                Event::TrayMenu { x, y } => {
+                    let lines = menu(app.language(), app.device_tiles(Flow::Output));
+                    match shell.popup_menu(&lines, x, y) {
+                        Some(MenuAction::Output(key)) => {
+                            app.select_device(Flow::Output, key);
+                            refresh_tray(shell, &app);
+                            refresh_flyout(shell, &app);
+                        }
+                        Some(MenuAction::Open(page)) => {
+                            page.open();
+                        }
+                        Some(MenuAction::Settings) => open_settings(shell, &mut app),
+                        Some(MenuAction::Quit) => quit(shell, &mut app, &mut store),
+                        None => {}
                     }
-                    Some(MenuAction::Settings) => open_settings(shell, &mut app),
-                    Some(MenuAction::Quit) => quit(shell, &mut app, &mut store),
-                    None => {}
-                },
+                }
                 Event::Settings(action) => {
                     let effect = app.settings_action(action);
                     // A language chosen here applies to the fonts before anything redraws.

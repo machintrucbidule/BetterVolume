@@ -282,8 +282,11 @@ fn control_type(role: AccessRole) -> UIA_CONTROLTYPE_ID {
 /// Whether an element supports a control pattern.
 fn supports(node: &AccessNode, pattern: UIA_PATTERN_ID) -> bool {
     match node.role {
-        AccessRole::Button | AccessRole::MenuItem | AccessRole::Hyperlink => {
+        AccessRole::Button | AccessRole::Hyperlink => pattern == UIA_InvokePatternId,
+        // An entry that is one choice among several says whether it is the current one.
+        AccessRole::MenuItem => {
             pattern == UIA_InvokePatternId
+                || (pattern == UIA_TogglePatternId && node.toggled.is_some())
         }
         AccessRole::Edit => pattern == UIA_ValuePatternId,
         AccessRole::ComboBox => {
@@ -843,6 +846,10 @@ mod tests {
         toggle.role = AccessRole::Expander;
         assert!(supports(&toggle, UIA_ExpandCollapsePatternId));
         assert!(!supports(&toggle, UIA_InvokePatternId));
+        toggle.role = AccessRole::MenuItem;
+        assert!(!supports(&toggle, UIA_TogglePatternId), "a plain command");
+        toggle.toggled = Some(true);
+        assert!(supports(&toggle, UIA_TogglePatternId) && supports(&toggle, UIA_InvokePatternId));
         let mut slider = tree.find(5).unwrap().clone();
         slider.range = None;
         assert!(!supports(&slider, UIA_RangeValuePatternId), "a slider without a value");

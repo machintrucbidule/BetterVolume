@@ -236,6 +236,15 @@ whole frame is painted. Measured (release, 225 %, one application playing): abou
 of processor time per second while the flyout is open and playing, none when closed or
 silent.
 
+Height change of the flyout (`Popup::draw_tall`, `show_tall`): the picture and the window
+must change in the same compositor frame, or what stands against the taskbar trembles. The
+buffer takes the tallest height of the change once, in a new swap chain attached together
+with its offset (`WindowSurface::draw_tall`, `show_drawn`), and the picture is painted at its
+bottom (at its top for a taskbar at the top). Each step is painted first; then, right after a
+composition pass (`DwmFlush`), it is presented and the window moved. The buffer stays taller
+than the picture afterwards (`room_above` rows), until the next full resize: everything that
+addresses the buffer in pixels, such as the partial frames above, must add that room.
+
 ### Audio engine
 
 - `bv_audio::Engine` lives on the UI thread (COM single-threaded apartment). It keeps a

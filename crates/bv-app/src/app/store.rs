@@ -929,7 +929,7 @@ fn video(out: &mut Output) -> String {
     v.click();
     v.hold(700);
     // Open the settings from the panel's button.
-    let gear = v.panel_element(AccessRole::Button, Language::ENGLISH.text(Msg::MenuSettings));
+    let gear = v.panel_element(AccessRole::Button, Language::ENGLISH.text(Msg::FlyoutSettings));
     v.point(gear, 640);
     v.hold(200);
     let asked = v.click();

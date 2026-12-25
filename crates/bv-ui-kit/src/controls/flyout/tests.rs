@@ -68,7 +68,7 @@ fn content(tiles: usize, apps: usize, expanded: bool) -> FlyoutContent {
             ..row(SliderTarget::Main, "Speakers", 40)
         },
         footer: Footer {
-            sound_settings: "Sound settings".into(),
+            sound_settings: Some("Sound settings".into()),
             settings: "Settings".into(),
             settings_enabled: false,
         },
@@ -218,6 +218,24 @@ fn tab_moves_through_the_stops_and_wraps() {
     }
     v.key(FlyoutKey::Tab { back: true });
     assert_eq!(v.focus, Some(NodeKey::SoundSettings));
+}
+
+#[test]
+fn without_the_sound_settings_link_the_footer_keeps_its_height_and_its_button() {
+    let with = view(content(3, 1, true));
+    let mut hidden = content(3, 1, true);
+    hidden.footer.sound_settings = None;
+    let mut without = view(hidden);
+    assert_eq!(without.height(), with.height());
+    assert_eq!(without.node_rect(NodeKey::Settings), with.node_rect(NodeKey::Settings));
+    assert_eq!(without.node_rect(NodeKey::SoundSettings), None);
+    let link = with.node_rect(NodeKey::SoundSettings).unwrap();
+    assert_eq!(without.hit_any(Point::new(link.x + 5.0, link.y + 5.0)), None);
+    let names: Vec<_> = without.access_tree().children.into_iter().map(|c| c.name).collect();
+    assert!(!names.iter().any(|n| n == "Sound settings"), "{names:?}");
+    // The keyboard goes round without it.
+    without.key(FlyoutKey::Tab { back: true });
+    assert_eq!(without.focus, Some(NodeKey::Slider(SliderTarget::Main)));
 }
 
 #[test]

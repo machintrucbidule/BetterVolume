@@ -5,15 +5,31 @@
 //! wraps and skips separators and disabled entries), Home/End jump to the ends,
 //! Enter/Space choose, Escape dismisses.
 
+use super::device_icon::{self, DeviceIcon};
 use crate::access::{AccessAction, AccessNode, AccessRole};
-use crate::backend::{Canvas, Graphics};
+use crate::backend::{Canvas, Graphics, TextAlign};
 use crate::icons::Icon;
 use crate::tokens::menu::{
-    ICON_GAP, ICON_LEFT, ICON_SIZE, ITEM_GAP, ITEM_HEIGHT, ITEM_INSET_X, ITEM_RADIUS, LABEL_RIGHT,
-    MIN_WIDTH, PADDING_Y, SEPARATOR_HEIGHT,
+    CHECK_RIGHT, CHECK_SIZE, ICON_GAP, ICON_LEFT, ICON_SIZE, ITEM_GAP, ITEM_HEIGHT, ITEM_INSET_X,
+    ITEM_RADIUS, LABEL_MAX, LABEL_RIGHT, MIN_WIDTH, PADDING_Y, SEPARATOR_HEIGHT,
 };
 use crate::tokens::typography::BODY;
 use crate::{Point, Rect, Size, Theme};
+
+/// The picture before an entry's label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuIcon {
+    /// A glyph of the Windows icon font.
+    Glyph(Icon),
+    /// The icon of an audio device.
+    Device(DeviceIcon),
+}
+
+impl From<Icon> for MenuIcon {
+    fn from(icon: Icon) -> MenuIcon {
+        MenuIcon::Glyph(icon)
+    }
+}
 
 /// One line of the menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,11 +37,14 @@ pub enum MenuEntry {
     /// A choice.
     Item {
         /// Icon shown before the label.
-        icon: Icon,
+        icon: MenuIcon,
         /// Label (already translated).
         label: String,
         /// Whether it can be chosen.
         enabled: bool,
+        /// For one choice among several: whether it is the current one (check mark at the
+        /// right end of the entry). `None` for a plain command.
+        checked: Option<bool>,
     },
     /// A separator line.
     Separator,
@@ -77,6 +96,15 @@ pub struct Menu {
     pressed: Option<usize>,
 }
 
+/// Room from the end of a label to the right edge of its highlight. Every choice of a list
+/// keeps the check mark's place, so that the menu's width does not depend on the current one.
+fn label_end(checked: Option<bool>) -> f32 {
+    match checked {
+        Some(_) => LABEL_RIGHT + CHECK_SIZE + CHECK_RIGHT,
+        None => LABEL_RIGHT,
+    }
+}
+
 impl Menu {
     /// Lays the entries out. `label_width` gives the width of a label in DIPs at the given
     /// text scale (the backend measures it with the real font).
@@ -90,11 +118,14 @@ impl Menu {
         let widest = entries
             .iter()
             .filter_map(|e| match e {
-                MenuEntry::Item { label, .. } => Some(label_width(label)),
+                MenuEntry::Item { label, checked, .. } => {
+                    let label = label_width(label).min(LABEL_MAX * text_scale);
+                    Some(label + label_end(*checked))
+                }
                 MenuEntry::Separator => None,
             })
             .fold(0.0_f32, f32::max);
-        let width = (label_x + widest + LABEL_RIGHT + ITEM_INSET_X).ceil().max(MIN_WIDTH);
+        let width = (label_x + widest + ITEM_INSET_X).ceil().max(MIN_WIDTH);
         let mut rows = Vec::with_capacity(entries.len());
         let mut y = PADDING_Y;
         for (index, entry) in entries.iter().enumerate() {
@@ -215,11 +246,12 @@ impl Menu {
         let mut root = AccessNode::new(0, AccessRole::Menu, name, Rect::from_size(self.size));
         for (index, (entry, row)) in self.entries.iter().zip(&self.rows).enumerate() {
             let node = match entry {
-                MenuEntry::Item { label, enabled, .. } => {
+                MenuEntry::Item { label, enabled, checked, .. } => {
                     let mut node =
                         AccessNode::new(Menu::access_id(index), AccessRole::MenuItem, label, *row);
                     node.enabled = *enabled;
                     node.focusable = *enabled;
+                    node.toggled = *checked;
                     node
                 }
                 MenuEntry::Separator => {
@@ -251,7 +283,9 @@ impl Menu {
             return MenuOutcome::None;
         }
         match action {
-            AccessAction::Invoke | AccessAction::Select => MenuOutcome::Chosen(index),
+            AccessAction::Invoke | AccessAction::Select | AccessAction::Toggle => {
+                MenuOutcome::Chosen(index)
+            }
             AccessAction::Focus => self.set_hot(Some(index)),
             _ => MenuOutcome::None,
         }
@@ -277,7 +311,7 @@ impl Menu {
                         theme.divider,
                     );
                 }
-                MenuEntry::Item { icon, label, enabled } => {
+                MenuEntry::Item { icon, label, enabled, checked } => {
                     let hot = self.hot == Some(index) && *enabled;
                     if hot {
                         let fill = if self.pressed == Some(index) {
@@ -293,10 +327,33 @@ impl Menu {
                         (true, false) => theme.text_primary,
                     };
                     let icon_box = Rect::new(row.x + ICON_LEFT, row.y, ICON_SIZE, row.height);
-                    canvas.glyph(icon.glyph(), ICON_SIZE, icon_box, color);
+                    match icon {
+                        MenuIcon::Glyph(icon) => {
+                            canvas.glyph(icon.glyph(), ICON_SIZE, icon_box, color);
+                        }
+                        MenuIcon::Device(icon) => {
+                            let top = row.y + (row.height - ICON_SIZE) / 2.0;
+                            let origin = Point::new(icon_box.x, top);
+                            device_icon::paint(canvas, *icon, origin, ICON_SIZE, color);
+                        }
+                    }
                     let label_x = icon_box.right() + ICON_GAP;
-                    let label_box = Rect::new(label_x, row.y, row.right() - label_x, row.height);
-                    canvas.text(label, BODY, label_box, crate::backend::TextAlign::Leading, color);
+                    // A plain command's label may use the space after it; a choice's stops
+                    // before the check mark.
+                    let end = checked.map_or(0.0, |on| label_end(Some(on)));
+                    let label_width = row.right() - end - label_x;
+                    let label_box = Rect::new(label_x, row.y, label_width, row.height);
+                    if *checked == Some(true) {
+                        let check_x = row.right() - CHECK_RIGHT - CHECK_SIZE;
+                        let check_box = Rect::new(check_x, row.y, CHECK_SIZE, row.height);
+                        canvas.glyph(Icon::Check.glyph(), CHECK_SIZE, check_box, color);
+                    }
+                    if checked.is_some() {
+                        // The user's own name for a device: may be too long, ellipsised.
+                        canvas.text_ellipsised(label, BODY, label_box, TextAlign::Leading, color);
+                    } else {
+                        canvas.text(label, BODY, label_box, TextAlign::Leading, color);
+                    }
                 }
             }
         }
@@ -308,7 +365,21 @@ mod tests {
     use super::*;
 
     fn item(label: &str) -> MenuEntry {
-        MenuEntry::Item { icon: Icon::Settings, label: label.into(), enabled: true }
+        MenuEntry::Item {
+            icon: Icon::Settings.into(),
+            label: label.into(),
+            enabled: true,
+            checked: None,
+        }
+    }
+
+    fn choice(label: &str, current: bool) -> MenuEntry {
+        MenuEntry::Item {
+            icon: MenuIcon::Device(DeviceIcon::WiredHeadphones),
+            label: label.into(),
+            enabled: true,
+            checked: Some(current),
+        }
     }
 
     /// Sound settings · Mixer · — · Settings (disabled) · — · Quit
@@ -318,7 +389,12 @@ mod tests {
                 item("Sound settings"),
                 item("Volume mixer"),
                 MenuEntry::Separator,
-                MenuEntry::Item { icon: Icon::Settings, label: "Settings".into(), enabled: false },
+                MenuEntry::Item {
+                    icon: Icon::Settings.into(),
+                    label: "Settings".into(),
+                    enabled: false,
+                    checked: None,
+                },
                 MenuEntry::Separator,
                 item("Quit"),
             ],
@@ -345,8 +421,30 @@ mod tests {
 
     #[test]
     fn width_follows_the_longest_label() {
-        let wide = Menu::new(vec![item(&"x".repeat(80))], 1.0, |l| l.len() as f32 * 7.0);
-        assert!(wide.size().width > 560.0);
+        let width = |n: usize| {
+            Menu::new(vec![item(&"x".repeat(n))], 1.0, |l| l.len() as f32 * 7.0).size().width
+        };
+        assert_eq!(width(50) - width(40), 70.0);
+        // Up to a limit: a longer label is ellipsised.
+        assert_eq!(width(80), width(800));
+        assert!(width(80) < LABEL_MAX + 100.0);
+    }
+
+    #[test]
+    fn a_choice_keeps_the_place_of_its_check_mark_and_says_its_state() {
+        let menu = |current: bool| {
+            let entries = vec![choice("Speakers", !current), choice("Headphones", current)];
+            Menu::new(entries, 1.0, |l| l.len() as f32 * 20.0)
+        };
+        let plain = Menu::new(vec![item("Headphones")], 1.0, |l| l.len() as f32 * 20.0);
+        assert_eq!(menu(true).size(), menu(false).size());
+        assert_eq!(menu(true).size().width, plain.size().width + CHECK_SIZE + CHECK_RIGHT);
+        let mut menu = menu(true);
+        let tree = menu.access_tree("Menu");
+        assert_eq!(tree.children[0].toggled, Some(false));
+        assert_eq!(tree.children[1].toggled, Some(true));
+        let id = tree.children[0].id;
+        assert_eq!(menu.access_action(id, AccessAction::Toggle), MenuOutcome::Chosen(0));
     }
 
     #[test]

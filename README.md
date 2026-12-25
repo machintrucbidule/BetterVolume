@@ -30,8 +30,8 @@ Home Assistant.
   output and for each application, so you see at a glance what is making noise: on the
   whole slider, or only up to the volume you set.
 - **From the tray icon.** The icon shows the volume level; the mouse wheel over it changes
-  the volume, a middle click mutes, a right click opens the Windows sound screens and the
-  settings. Three choices, each shown as a picture of the result in the settings: its
+  the volume, a middle click mutes, a right click lists the outputs to switch to, the
+  Windows sound screens and the settings. Three choices, each shown as a picture of the result in the settings: its
   size (normal, or large to take the same room as the icons next to it), its picture
   (the speaker, or the device playing now: speakers, headphones, headset, TV) and its
   style (identical to Windows, or a colourful style in your Windows accent colour).

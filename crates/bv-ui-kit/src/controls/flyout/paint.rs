@@ -48,7 +48,38 @@ pub(super) fn paint(view: &FlyoutView, canvas: &mut Canvas<'_>, theme: &Theme) {
         }
     }
 
-    // Bottom block.
+    // Bottom block. While the height changes it is painted as it will stand at the end and
+    // moved as a whole: text and dividers are placed on their own grid, which would
+    // otherwise shift them against each other, and against the edge, from frame to frame.
+    let moved = view.shown_height - view.height();
+    if moved == 0.0 {
+        paint_bottom(view, canvas, theme);
+    } else {
+        let mut still = view.clone();
+        still.shown_height = view.height();
+        canvas.shifted_down(moved, |c| paint_bottom(&still, c, theme));
+    }
+
+    // Keyboard focus indicator, over everything (the bottom block has painted its own).
+    let focused = view.focus.filter(|_| view.focus_visible);
+    if let Some((key, rect, block)) = focused.and_then(|key| focus_target(view, key)) {
+        match block {
+            Block::Top => focus_ring(canvas, rect, radius_of(key), theme),
+            Block::Middle => canvas.clipped(clip, |c| focus_ring(c, rect, radius_of(key), theme)),
+            Block::Bottom => {}
+        }
+    }
+}
+
+/// A control's rectangle and block, for its focus indicator.
+fn focus_target(view: &FlyoutView, key: NodeKey) -> Option<(NodeKey, Rect, Block)> {
+    let block = view.layout.node(key)?.block;
+    Some((key, view.node_rect(key)?, block))
+}
+
+/// The master volume, the update line and the footer, with their focus indicator.
+fn paint_bottom(view: &FlyoutView, canvas: &mut Canvas<'_>, theme: &Theme) {
+    let width = view.layout.width;
     let origin = view.block_origin(Block::Bottom);
     divider(canvas, origin + view.layout.bottom_divider, width, theme);
     let footer = view.placed(Block::Bottom, view.layout.footer);
@@ -59,19 +90,9 @@ pub(super) fn paint(view: &FlyoutView, canvas: &mut Canvas<'_>, theme: &Theme) {
     if let (Some(update), Some(text)) = (&view.content.update, view.layout.update_text) {
         paint_update(view, update, view.placed(Block::Bottom, text), canvas, theme);
     }
-
-    // Keyboard focus indicator, over everything.
-    if view.focus_visible {
-        if let Some(key) = view.focus {
-            if let Some(rect) = view.node_rect(key) {
-                let in_middle = view.layout.node(key).is_some_and(|n| n.block == Block::Middle);
-                if in_middle {
-                    canvas.clipped(clip, |c| focus_ring(c, rect, radius_of(key), theme));
-                } else {
-                    focus_ring(canvas, rect, radius_of(key), theme);
-                }
-            }
-        }
+    let focused = view.focus.filter(|_| view.focus_visible);
+    if let Some((key, rect, Block::Bottom)) = focused.and_then(|key| focus_target(view, key)) {
+        focus_ring(canvas, rect, radius_of(key), theme);
     }
 }
 
@@ -572,12 +593,13 @@ fn paint_slider(
 }
 
 fn paint_footer(view: &FlyoutView, canvas: &mut Canvas<'_>, theme: &Theme) {
-    if let Some(rect) = view.node_rect(NodeKey::SoundSettings) {
+    let link = view.content.footer.sound_settings.as_ref();
+    if let Some((label, rect)) = link.zip(view.node_rect(NodeKey::SoundSettings)) {
         let s = state(view, NodeKey::SoundSettings);
         subtle(canvas, rect, footer::RADIUS, s, theme);
         let text = rect.inset(footer::PADDING_X, 0.0);
         let color = subtle_text(s, theme, theme.text_secondary);
-        canvas.text(&view.content.footer.sound_settings, CAPTION, text, TextAlign::Leading, color);
+        canvas.text(label, CAPTION, text, TextAlign::Leading, color);
     }
     if let Some(rect) = view.node_rect(NodeKey::Settings) {
         let s = state(view, NodeKey::Settings);

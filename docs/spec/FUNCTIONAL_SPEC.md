@@ -72,7 +72,9 @@ Wording: **must** = required for v1.
     move, whatever the device, the tab or the applications. The free space lies between
     the tiles and the application list, which stands right above the master volume.
   - *Fits the content* (default): the height follows the content (changes animated), the
-    list right below the tiles.
+    list right below the tiles. While it changes, the tabs and tiles, and the master
+    volume and footer, each move as one piece: what stands against the taskbar side does
+    not move at all.
   In both, only the application list scrolls, and only when it does not fit (in the space
   left, or on the screen); tiles and master volume always stay visible.
 - **FR-024** Fully usable with keyboard (Tab/arrows/Space/Enter) and exposed to screen readers.
@@ -84,7 +86,8 @@ Wording: **must** = required for v1.
   (collapsible) → master volume at the very bottom.
 - **FR-032** *Microphone* view replaces the whole content: input device tiles → microphone
   level at the bottom. No application list.
-- **FR-033** Footer: shortcut to Windows sound settings and a button opening BetterVolume settings.
+- **FR-033** Footer: shortcut to Windows sound settings (can be hidden, FR-056) and a button
+  opening BetterVolume settings.
 
 ### 3.3 Device tiles (outputs and inputs)
 - **FR-040** One large tile per visible, available device: icon above display name, at
@@ -211,7 +214,7 @@ Wording: **must** = required for v1.
 
 The page is in four titled groups: "Startup and language" (FR-074, FR-075), "Devices"
 (FR-072, FR-076), "Icon next to the clock" (FR-078, FR-079, FR-073, FR-081) and "Panel
-and notifications" (FR-140, FR-082, FR-055, FR-077).
+and notifications" (FR-140, FR-082, FR-055, FR-056, FR-077).
 
 - **FR-072** Device-switch scope: "media and calls" (default) / "media only" / "calls only".
 - **FR-073** Wheel step: 1–10, default 2. Applies to tray icon and all sliders.
@@ -239,6 +242,9 @@ and notifications" (FR-140, FR-082, FR-055, FR-077).
   A choice already saved is kept.
 - **FR-055** Live sound level (FR-054), a choice of three: "Off" (default), "Whole slider",
   "Up to the set volume"; applied at once to an open panel.
+- **FR-056** "Windows sound settings" link of the flyout's footer: on/off (default on). Off,
+  the footer keeps its height and its settings button; the context menu still opens the
+  Windows sound settings (FR-100).
 - **FR-083** Tray icon size: "Normal" (default, the size of the Windows icon) or "Large",
   for every picture (FR-011) and look (FR-084), applied at once. The Windows volume
   glyph already spans the whole width of the square Windows gives a notification-area
@@ -339,8 +345,13 @@ and notifications" (FR-140, FR-082, FR-055, FR-077).
 
 ## 6. Context menu
 
-- **FR-100** Items: Sound settings (Windows) · Volume mixer (Windows) · Classic Sound panel
-  (Windows) · — · BetterVolume settings · — · Quit. Windows 11 menu styling.
+- **FR-100** Items: the outputs · — · Sound settings (Windows) · Volume mixer (Windows) ·
+  Classic Sound panel (Windows) · — · Settings (BetterVolume's) · — · Quit. Windows 11 menu
+  styling. The outputs are those of the flyout's tiles (same names, icons and order, hidden
+  ones left out), without the microphones; the current one has a check mark at the right end
+  of its entry. Choosing one switches to it as a click on its tile does (FR-041, FR-072),
+  and the device-switch bubble confirms it (FR-105). No output: neither the list nor its
+  separator. A very long name is ellipsised.
 
 ## 7. Device-switch bubble
 

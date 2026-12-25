@@ -148,8 +148,8 @@ pub struct AppsSection {
 /// The footer (FR-033).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Footer {
-    /// Label of the Windows sound settings link.
-    pub sound_settings: String,
+    /// Label of the Windows sound settings link; `None` = hidden (FR-056).
+    pub sound_settings: Option<String>,
     /// Name and tooltip of the settings button.
     pub settings: String,
     /// Whether the settings button can be used.

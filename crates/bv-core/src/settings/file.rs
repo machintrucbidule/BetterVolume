@@ -138,6 +138,7 @@ pub fn write(settings: &Settings) -> String {
     line(&mut out, "volume_bubble", &Value::Bool(g.volume_bubble));
     let levels = LIVE_LEVELS.iter().find(|(l, _)| *l == g.live_levels).map_or("", |(_, n)| n);
     line(&mut out, "live_levels", &Value::Text(levels.into()));
+    line(&mut out, "sound_settings_link", &Value::Bool(g.sound_settings_link));
     let style = TRAY_STYLES.iter().find(|(s, _)| *s == g.tray_icon_style).map_or("", |(_, n)| n);
     line(&mut out, "tray_icon_style", &Value::Text(style.into()));
     let size = TRAY_SIZES.iter().find(|(s, _)| *s == g.tray_icon_size).map_or("", |(_, n)| n);
@@ -385,6 +386,7 @@ fn general(g: &mut General, entry: &Entry) -> Result<(), String> {
         "microphone_enabled" => g.microphone_enabled = boolean(v)?,
         "switch_notification" => g.switch_notification = boolean(v)?,
         "volume_bubble" => g.volume_bubble = boolean(v)?,
+        "sound_settings_link" => g.sound_settings_link = boolean(v)?,
         "live_levels" => {
             g.live_levels = match v {
                 // Written as a switch by a development build before the choice of three.
@@ -745,6 +747,7 @@ mod tests {
         settings.general.switch_notification = false;
         settings.general.volume_bubble = false;
         settings.general.live_levels = LiveLevels::UpToVolume;
+        settings.general.sound_settings_link = false;
         settings.general.tray_icon_style = TrayIconStyle::WithDeviceBadge;
         settings.general.tray_icon_size = TrayIconSize::Large;
         settings.general.tray_icon_look = TrayIconLook::Colourful;
@@ -1029,6 +1032,7 @@ switch_notification = false
         assert!(!loaded.settings.general.switch_notification);
         assert!(loaded.settings.general.volume_bubble);
         assert_eq!(loaded.settings.general.live_levels, LiveLevels::Off, "older files: off");
+        assert!(loaded.settings.general.sound_settings_link, "older files: shown");
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
     }
 

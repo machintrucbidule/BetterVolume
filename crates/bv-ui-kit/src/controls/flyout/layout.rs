@@ -256,9 +256,11 @@ pub(crate) fn layout(
     }
     let footer_rect = Rect::new(0.0, footer_top, WIDTH, y - footer_top + FOOTER_HEIGHT);
     let button_y = y + (FOOTER_HEIGHT - footer::BUTTON) / 2.0;
-    let link_w = measure.width(&content.footer.sound_settings, CAPTION) + 2.0 * footer::PADDING_X;
-    let link = Rect::new(FOOTER_INSET, button_y, link_w.ceil(), footer::BUTTON);
-    nodes.push(Node { key: NodeKey::SoundSettings, rect: link, block: Block::Bottom });
+    if let Some(label) = &content.footer.sound_settings {
+        let link_w = measure.width(label, CAPTION) + 2.0 * footer::PADDING_X;
+        let link = Rect::new(FOOTER_INSET, button_y, link_w.ceil(), footer::BUTTON);
+        nodes.push(Node { key: NodeKey::SoundSettings, rect: link, block: Block::Bottom });
+    }
     let settings =
         Rect::new(WIDTH - FOOTER_INSET - footer::BUTTON, button_y, footer::BUTTON, footer::BUTTON);
     nodes.push(Node { key: NodeKey::Settings, rect: settings, block: Block::Bottom });

@@ -21,8 +21,9 @@ pub fn paint_surface(canvas: &mut Canvas<'_>, theme: &Theme, size: Size) {
     let full = Rect::from_size(size);
     match theme.material {
         Material::Acrylic { tint, .. } => {
-            canvas.clear(crate::Color::TRANSPARENT);
-            canvas.fill_rect(full, tint);
+            // The whole target, past the surface too: while its height changes, the window
+            // may show a few more rows than the frame it holds.
+            canvas.clear(tint);
         }
         Material::Solid(color) => canvas.clear(color),
     }

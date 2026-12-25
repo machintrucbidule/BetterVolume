@@ -85,10 +85,12 @@ enum Setting {
     LiveLevels,
     /// FR-140.
     PanelShortcut,
+    /// FR-056.
+    SoundSettingsLink,
 }
 
 impl Setting {
-    const ALL: [Setting; 20] = [
+    const ALL: [Setting; 21] = [
         Setting::Autostart,
         Setting::Language,
         Setting::Microphones,
@@ -109,6 +111,7 @@ impl Setting {
         Setting::Log,
         Setting::LiveLevels,
         Setting::PanelShortcut,
+        Setting::SoundSettingsLink,
     ];
 
     fn key(self) -> SettingKey {
@@ -267,7 +270,7 @@ impl<E: AudioEngine> App<E> {
             Page::About => (text(Msg::SettingsPageAbout), self.about_cards()),
         };
         SettingsContent {
-            name: text(Msg::MenuSettings),
+            name: text(Msg::FlyoutSettings),
             nav_name: text(Msg::SettingsNav),
             nav,
             page: page.key(),
@@ -545,6 +548,13 @@ impl<E: AudioEngine> App<E> {
                 levels,
             ),
             self.card(
+                Setting::SoundSettingsLink,
+                Icon::SoundSettings,
+                Msg::SettingsSoundLink,
+                Some(Msg::SettingsSoundLinkHelp),
+                self.toggle(g.sound_settings_link),
+            ),
+            self.card(
                 Setting::SwitchNotification,
                 Icon::Notification,
                 Msg::SettingsSwitchNotification,
@@ -713,6 +723,7 @@ impl<E: AudioEngine> App<E> {
                 }
                 Some(Setting::SwitchNotification) => self.general_mut().switch_notification = on,
                 Some(Setting::VolumeBubble) => self.general_mut().volume_bubble = on,
+                Some(Setting::SoundSettingsLink) => self.general_mut().sound_settings_link = on,
                 Some(Setting::HideIcon) => return self.set_volume_icon_hidden(on),
                 _ => {}
             },
@@ -990,6 +1001,7 @@ mod tests {
                 "PanelShortcut",
                 "FlyoutHeight",
                 "LiveLevels",
+                "SoundSettingsLink",
                 "SwitchNotification",
             ]
         );
@@ -1147,6 +1159,14 @@ mod tests {
         assert_eq!(app.flyout_content().levels, Some(LevelReach::Value));
         app.settings_action(SettingsAction::Choose(Setting::LiveLevels.key(), 0));
         assert_eq!(app.flyout_content().levels, None);
+        // The footer's link to the Windows sound settings (FR-056).
+        let link = |app: &App<FakeEngine>| app.flyout_content().footer.sound_settings;
+        assert_eq!(link(&app).as_deref(), Some("Windows sound settings"));
+        app.settings_action(SettingsAction::Toggle(Setting::SoundSettingsLink.key(), false));
+        assert!(!app.settings().general.sound_settings_link);
+        assert_eq!(link(&app), None);
+        app.settings_action(SettingsAction::Toggle(Setting::SoundSettingsLink.key(), true));
+        assert!(link(&app).is_some());
         // Out-of-range choices change nothing.
         app.settings_action(SettingsAction::Choose(Setting::Wheel.key(), 10));
         app.settings_action(SettingsAction::Choose(Setting::Scope.key(), 3));

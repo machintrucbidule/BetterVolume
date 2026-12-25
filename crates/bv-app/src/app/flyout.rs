@@ -147,6 +147,28 @@ impl<E: AudioEngine> App<E> {
         }
     }
 
+    /// The devices offered for `flow`, in the user's order, without the hidden ones: the
+    /// tiles of the flyout (FR-040) and the first entries of the context menu (FR-100).
+    pub fn device_tiles(&self, flow: Flow) -> Vec<DeviceTile> {
+        let media = self.engine.default_device(flow, Role::Media);
+        let calls = self.engine.default_device(flow, Role::Calls);
+        let known = self.settings.devices.list(flow);
+        let live = self.engine.devices(flow);
+        devices::visible(known, live, media)
+            .into_iter()
+            .map(|device| DeviceTile {
+                key: device_key(&device.info.id),
+                name: device.display_name,
+                icon: chosen_icon(known, &device.info.id)
+                    .unwrap_or_else(|| device_icon(flow, device.info)),
+                current: device.current,
+                // FR-046: the device used for calls when it is not the media one.
+                calls: (calls == Some(device.info.id.as_str()) && calls != media)
+                    .then(|| self.language.text(Msg::FlyoutCalls).to_owned()),
+            })
+            .collect()
+    }
+
     /// Everything the flyout shows now.
     pub fn flyout_content(&self) -> FlyoutContent {
         let text = |msg| self.language.text(msg).to_owned();
@@ -161,23 +183,7 @@ impl<E: AudioEngine> App<E> {
             Flow::Output => (Msg::FlyoutOutputDevices, Msg::FlyoutNoOutput),
             Flow::Input => (Msg::FlyoutInputDevices, Msg::FlyoutNoInput),
         };
-        let media = self.engine.default_device(flow, Role::Media);
-        let calls = self.engine.default_device(flow, Role::Calls);
-        let known = self.settings.devices.list(flow);
-        let live = self.engine.devices(flow);
-        let tiles = devices::visible(known, live, media)
-            .into_iter()
-            .map(|device| DeviceTile {
-                key: device_key(&device.info.id),
-                name: device.display_name,
-                icon: chosen_icon(known, &device.info.id)
-                    .unwrap_or_else(|| device_icon(flow, device.info)),
-                current: device.current,
-                // FR-046: the device used for calls when it is not the media one.
-                calls: (calls == Some(device.info.id.as_str()) && calls != media)
-                    .then(|| text(Msg::FlyoutCalls)),
-            })
-            .collect();
+        let tiles = self.device_tiles(flow);
         let apps = (flow == Flow::Output).then(|| self.apps_section());
         FlyoutContent {
             name: text(Msg::AppName),
@@ -186,8 +192,12 @@ impl<E: AudioEngine> App<E> {
             apps,
             main: self.main_control(flow),
             footer: Footer {
-                sound_settings: text(Msg::FlyoutSoundSettings),
-                settings: text(Msg::MenuSettings),
+                sound_settings: self
+                    .settings
+                    .general
+                    .sound_settings_link
+                    .then(|| text(Msg::FlyoutSoundSettings)),
+                settings: text(Msg::FlyoutSettings),
                 settings_enabled: true,
             },
             update: self.update_line(),
@@ -350,8 +360,9 @@ impl<E: AudioEngine> App<E> {
         self.engine.sessions().iter().map(|s| &s.app).find(|a| app_key(a) == key).cloned()
     }
 
-    /// A tile was clicked (FR-041).
-    fn select_device(&mut self, flow: Flow, key: ItemKey) {
+    /// A tile was clicked (FR-041), or a device of the context menu (FR-100). A device gone
+    /// meanwhile changes nothing.
+    pub fn select_device(&mut self, flow: Flow, key: ItemKey) {
         let Some(id) =
             self.engine.devices(flow).iter().map(|d| d.id.clone()).find(|id| device_key(id) == key)
         else {
@@ -499,6 +510,29 @@ mod tests {
         let content = app.flyout_content();
         assert!(tile(&content, "Headphones").current);
         assert_eq!(content.main.label, "Headphones", "FR-053");
+    }
+
+    #[test]
+    fn the_menu_lists_the_outputs_and_switches_between_them() {
+        let mut app = app(engine());
+        let key = |app: &App<FakeEngine>, name: &str| {
+            app.device_tiles(Flow::Output).into_iter().find(|t| t.name == name).map(|t| t.key)
+        };
+        let outputs = app.device_tiles(Flow::Output);
+        let shown: Vec<_> = outputs.iter().map(|t| (t.name.as_str(), t.current)).collect();
+        assert_eq!(shown, [("Headphones", false), ("Speakers", true)], "no microphone");
+        // With the flyout closed, whatever view it showed last.
+        let headphones = key(&app, "Headphones").unwrap();
+        app.select_device(Flow::Output, headphones);
+        assert_eq!(app.engine.default_device(Flow::Output, Role::Media), Some("hp"));
+        assert_eq!(app.engine.default_device(Flow::Input, Role::Media), Some("mic"));
+        // A device that left while the menu was open: nothing happens.
+        app.select_device(Flow::Output, ItemKey(1));
+        assert_eq!(app.engine.default_device(Flow::Output, Role::Media), Some("hp"));
+        // A hidden device is not offered.
+        let known = app.settings.devices.list_mut(Flow::Output);
+        assert!(devices::set_hidden(known, "spk", true));
+        assert_eq!(key(&app, "Speakers"), None);
     }
 
     #[test]

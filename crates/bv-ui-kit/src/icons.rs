@@ -26,6 +26,8 @@ pub enum Icon {
     Settings,
     /// Quit.
     Quit,
+    /// Check mark: the current choice of a menu.
+    Check,
     /// Microphone.
     Microphone,
     /// Microphone, muted.
@@ -116,7 +118,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, once.
-    pub const ALL: [Icon; 53] = [
+    pub const ALL: [Icon; 54] = [
         Icon::VolumeMute,
         Icon::Volume0,
         Icon::Volume1,
@@ -127,6 +129,7 @@ impl Icon {
         Icon::SoundPanel,
         Icon::Settings,
         Icon::Quit,
+        Icon::Check,
         Icon::Microphone,
         Icon::MicrophoneMuted,
         Icon::Calls,
@@ -191,6 +194,7 @@ impl Icon {
             Icon::SoundPanel => 0xE7F5,
             Icon::Settings => 0xE713,
             Icon::Quit => 0xE711,
+            Icon::Check => 0xE73E,
             Icon::Microphone => 0xE720,
             Icon::MicrophoneMuted => 0xEC54,
             Icon::Calls => 0xE717,

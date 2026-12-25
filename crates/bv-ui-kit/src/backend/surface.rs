@@ -28,7 +28,13 @@ use super::{Graphics, GraphicsError};
 pub struct WindowSurface {
     swap: IDXGISwapChain1,
     visual: IDCompositionVisual,
+    /// Offset of the visual in the window, as last committed.
     offset: (i32, i32),
+    /// Rows of the buffer above the picture: during a height change the buffer is as tall
+    /// as the tallest height and the picture sits at its bottom ([`draw_tall`](Self::draw_tall)).
+    room_above: i32,
+    /// A frame drawn by [`draw_tall`](Self::draw_tall) and not shown yet.
+    drawn: Drawn,
     _target: IDCompositionTarget,
     bitmap: Option<ID2D1Bitmap1>,
     width: u32,
@@ -39,6 +45,80 @@ pub struct WindowSurface {
     /// level frame repaints ([`render_parts`](Self::render_parts)): 0 after a resize, 1
     /// after a frame that changed the picture, 2 once a second frame painted the same.
     same_frames: u8,
+}
+
+/// Added to the room above a picture, in pixels. Text is placed on whole pixels; at the
+/// usual scales many lines fall exactly halfway between two, where the rounding of the sum
+/// would send them up in one frame and down in the next. Far above the rounding errors, far
+/// below what shows.
+const ROUNDING_NUDGE: f32 = 1.0 / 256.0;
+
+/// What [`WindowSurface::show_drawn`] has left to do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Drawn {
+    /// Nothing is waiting.
+    Nothing,
+    /// The frame is in the back buffer of the swap chain shown now.
+    InBackBuffer,
+    /// The frame is in a new swap chain, which the window does not show yet.
+    InNewChain,
+}
+
+/// A two-buffer swap chain for composition.
+fn swap_chain(gpu: &super::Gpu, width: u32, height: u32) -> Result<IDXGISwapChain1, GraphicsError> {
+    // SAFETY: plain factory creation.
+    let factory: IDXGIFactory2 = unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }?;
+    let desc = DXGI_SWAP_CHAIN_DESC1 {
+        Width: width.max(1),
+        Height: height.max(1),
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        BufferCount: 2,
+        Scaling: DXGI_SCALING_STRETCH,
+        SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+        AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+        ..Default::default()
+    };
+    // SAFETY: the device and the description are valid.
+    Ok(unsafe { factory.CreateSwapChainForComposition(&gpu.d3d, &desc, None) }?)
+}
+
+/// The parts of a picture to paint again, grown to whole pixels (a part is replaced, never
+/// blended at its edges): as rectangles of the buffer, which has `room` rows above the
+/// picture, and as the same rectangles in the picture's DIPs, to clip its painting.
+fn whole_pixel_parts(
+    parts: &[crate::Rect],
+    scale: f32,
+    room: i32,
+    buffer: (u32, u32),
+) -> (Vec<RECT>, Vec<crate::Rect>) {
+    let (w, h) = (buffer.0 as f32, buffer.1 as f32);
+    let room = room as f32;
+    parts
+        .iter()
+        .filter_map(|r| {
+            let left = (r.x * scale).floor().clamp(0.0, w);
+            let top = ((r.y * scale).floor() + room).clamp(0.0, h);
+            let right = (r.right() * scale).ceil().clamp(0.0, w);
+            let bottom = ((r.bottom() * scale).ceil() + room).clamp(0.0, h);
+            (right > left && bottom > top).then(|| {
+                let pixels = RECT {
+                    left: left as i32,
+                    top: top as i32,
+                    right: right as i32,
+                    bottom: bottom as i32,
+                };
+                let clip = crate::Rect::new(
+                    left / scale,
+                    (top - room) / scale,
+                    (right - left) / scale,
+                    (bottom - top) / scale,
+                );
+                (pixels, clip)
+            })
+        })
+        .unzip()
 }
 
 impl WindowSurface {
@@ -52,22 +132,7 @@ impl WindowSurface {
         scale: f32,
     ) -> Result<WindowSurface, GraphicsError> {
         let gpu = graphics.gpu()?;
-        // SAFETY: plain factory creation.
-        let factory: IDXGIFactory2 = unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }?;
-        let desc = DXGI_SWAP_CHAIN_DESC1 {
-            Width: width.max(1),
-            Height: height.max(1),
-            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-            BufferCount: 2,
-            Scaling: DXGI_SCALING_STRETCH,
-            SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-            AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
-            ..Default::default()
-        };
-        // SAFETY: the device and the description are valid.
-        let swap = unsafe { factory.CreateSwapChainForComposition(&gpu.d3d, &desc, None) }?;
+        let swap = swap_chain(gpu, width, height)?;
         let window = HWND(hwnd as *mut core::ffi::c_void);
         // SAFETY: `window` is a live window of this thread (caller's contract); a stale
         // handle only makes the call fail.
@@ -83,6 +148,8 @@ impl WindowSurface {
             swap,
             visual,
             offset: (0, 0),
+            room_above: 0,
+            drawn: Drawn::Nothing,
             _target: target,
             bitmap: None,
             width: width.max(1),
@@ -96,6 +163,7 @@ impl WindowSurface {
     /// Moves the content inside the window by `(x, y)` physical pixels (a window cut at
     /// its top or left edge shows the rest of its content at the right place).
     pub fn set_offset(&mut self, graphics: &Graphics, x: i32, y: i32) -> Result<(), GraphicsError> {
+        let y = y - self.room_above;
         if self.offset == (x, y) {
             return Ok(());
         }
@@ -110,7 +178,7 @@ impl WindowSurface {
         Ok(())
     }
 
-    /// Size in physical pixels.
+    /// Size of the drawing buffer in physical pixels.
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
@@ -126,6 +194,8 @@ impl WindowSurface {
     ) -> Result<(), GraphicsError> {
         let (width, height) = (width.max(1), height.max(1));
         self.scale = scale;
+        self.room_above = 0;
+        self.drawn = Drawn::Nothing;
         if (width, height) == (self.width, self.height) {
             return Ok(());
         }
@@ -156,6 +226,69 @@ impl WindowSurface {
         result
     }
 
+    /// Paints a frame of a height change without showing it: `size` is the picture,
+    /// `tallest` the greatest height of the whole change. The buffer takes that height
+    /// once, and the picture is drawn at its bottom (`at_bottom`: the window's bottom edge
+    /// stays in place) or at its top, so what stands against the edge that does not move is
+    /// drawn at the same place in every frame. [`show_drawn`](Self::show_drawn) shows it.
+    pub fn draw_tall(
+        &mut self,
+        graphics: &Graphics,
+        size: (u32, u32),
+        tallest: u32,
+        at_bottom: bool,
+        text_scale: f32,
+        paint: impl FnOnce(&mut Canvas<'_>),
+    ) -> Result<(), GraphicsError> {
+        let (width, height) = (size.0.max(1), size.1.max(1));
+        if self.drawn != Drawn::InNewChain && (self.width != width || self.height < height) {
+            // A new swap chain rather than a resized one: the window goes on showing the
+            // old one, untouched, until the new one takes its place with its offset.
+            let tallest = tallest.max(height);
+            let swap = swap_chain(graphics.gpu()?, width, tallest)?;
+            self.bitmap = None;
+            self.swap = swap;
+            (self.width, self.height) = (width, tallest);
+            self.drawn = Drawn::InNewChain;
+        }
+        self.same_frames = 0;
+        self.room_above = if at_bottom { self.height.saturating_sub(height) as i32 } else { 0 };
+        self.draw(graphics, text_scale, paint)?;
+        if self.drawn == Drawn::InNewChain {
+            // Not in the window's tree yet: presenting shows nothing, and leaves the frame
+            // ready for the moment the chain is attached.
+            self.present(&[])?;
+        } else {
+            self.drawn = Drawn::InBackBuffer;
+        }
+        Ok(())
+    }
+
+    /// Shows the frame painted by [`draw_tall`](Self::draw_tall), with the content offset
+    /// of [`set_offset`](Self::set_offset): quick, so that the caller can move the window
+    /// within the same compositor frame.
+    pub fn show_drawn(&mut self, graphics: &Graphics, x: i32, y: i32) -> Result<(), GraphicsError> {
+        match std::mem::replace(&mut self.drawn, Drawn::Nothing) {
+            Drawn::Nothing => {}
+            Drawn::InBackBuffer => self.present(&[])?,
+            Drawn::InNewChain => {
+                let offset = (x, y - self.room_above);
+                let gpu = graphics.gpu()?;
+                // SAFETY: plain calls on valid composition objects of this thread; content
+                // and offset change in one commit.
+                unsafe {
+                    self.visual.SetContent(&self.swap)?;
+                    self.visual.SetOffsetX2(offset.0 as f32)?;
+                    self.visual.SetOffsetY2(offset.1 as f32)?;
+                    gpu.composition.Commit()?;
+                }
+                self.offset = offset;
+                self.shown = true;
+            }
+        }
+        self.set_offset(graphics, x, y)
+    }
+
     /// Paints a frame in which only `parts` (DIPs) changed since the last one, and shows
     /// it: `paint_parts` paints what lies in the parts (background included) and is run
     /// clipped to each of them, and Windows is told only these parts changed. The
@@ -175,38 +308,11 @@ impl WindowSurface {
             self.same_frames = if result.is_ok() { self.same_frames + 1 } else { 0 };
             return result;
         }
-        // Whole pixels, so a part is replaced, never blended at its edges.
-        let (w, h) = (self.width as f32, self.height as f32);
-        let pixels: Vec<RECT> = parts
-            .iter()
-            .filter_map(|r| {
-                let left = (r.x * self.scale).floor().clamp(0.0, w);
-                let top = (r.y * self.scale).floor().clamp(0.0, h);
-                let right = (r.right() * self.scale).ceil().clamp(0.0, w);
-                let bottom = (r.bottom() * self.scale).ceil().clamp(0.0, h);
-                (right > left && bottom > top).then_some(RECT {
-                    left: left as i32,
-                    top: top as i32,
-                    right: right as i32,
-                    bottom: bottom as i32,
-                })
-            })
-            .collect();
+        let buffer = (self.width, self.height);
+        let (pixels, clips) = whole_pixel_parts(parts, self.scale, self.room_above, buffer);
         if pixels.is_empty() {
             return Ok(());
         }
-        let scale = self.scale;
-        let clips: Vec<crate::Rect> = pixels
-            .iter()
-            .map(|p| {
-                crate::Rect::new(
-                    p.left as f32 / scale,
-                    p.top as f32 / scale,
-                    (p.right - p.left) as f32 / scale,
-                    (p.bottom - p.top) as f32 / scale,
-                )
-            })
-            .collect();
         let each = |c: &mut Canvas<'_>| {
             for clip in &clips {
                 c.clipped(*clip, |c| paint_parts(c));
@@ -227,6 +333,23 @@ impl WindowSurface {
         text_scale: f32,
         paint: impl FnOnce(&mut Canvas<'_>),
         dirty: &[RECT],
+    ) -> Result<(), GraphicsError> {
+        self.draw(graphics, text_scale, paint)?;
+        self.present(dirty)?;
+        if !self.shown {
+            // SAFETY: plain call; makes the visual tree (set up in `new`) live.
+            unsafe { graphics.gpu()?.composition.Commit() }?;
+            self.shown = true;
+        }
+        Ok(())
+    }
+
+    /// Paints with `paint` on the back buffer, below the room left above the picture.
+    fn draw(
+        &mut self,
+        graphics: &Graphics,
+        text_scale: f32,
+        paint: impl FnOnce(&mut Canvas<'_>),
     ) -> Result<(), GraphicsError> {
         let gpu = graphics.gpu()?;
         let dpi = 96.0 * self.scale;
@@ -259,10 +382,22 @@ impl WindowSurface {
             gpu.context.SetDpi(dpi, dpi);
         }
         let target: ID2D1RenderTarget = gpu.context.cast()?;
-        let drawn = canvas::draw(graphics, &target, text_scale, paint);
+        let room = (self.room_above as f32 + ROUNDING_NUDGE) / self.scale;
+        let below = self.room_above > 0;
+        let drawn = canvas::draw(graphics, &target, text_scale, |c| {
+            if below {
+                c.shifted_down(room, paint);
+            } else {
+                paint(c);
+            }
+        });
         // SAFETY: releases the target so the buffer can be presented or resized.
         unsafe { gpu.context.SetTarget(None) };
-        drawn?;
+        drawn
+    }
+
+    /// Presents the back buffer (see [`draw_and_present`](Self::draw_and_present)).
+    fn present(&self, dirty: &[RECT]) -> Result<(), GraphicsError> {
         if dirty.is_empty() {
             // SAFETY: plain call. Interval 0: composition never tears, and waiting for the
             // next vertical blank would only delay the frame.
@@ -278,11 +413,27 @@ impl WindowSurface {
             // rectangle lies within the buffer (clamped by the caller). Interval 0 as above.
             unsafe { self.swap.Present1(0, DXGI_PRESENT(0), &parameters) }.ok()?;
         }
-        if !self.shown {
-            // SAFETY: plain call; makes the visual tree (set up in `new`) live.
-            unsafe { gpu.composition.Commit() }?;
-            self.shown = true;
-        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Rect;
+
+    #[test]
+    fn parts_follow_the_picture_down_a_taller_buffer() {
+        let slider = Rect::new(10.0, 20.5, 30.0, 4.0);
+        let (at_top, clip) = whole_pixel_parts(&[slider], 1.5, 0, (100, 400));
+        assert_eq!(at_top, [RECT { left: 15, top: 30, right: 60, bottom: 37 }]);
+        // After the panel shrank, its picture stands at the bottom of the buffer: the same
+        // rows, lower by the room above, for the same clip on the picture.
+        let (lower, same_clip) = whole_pixel_parts(&[slider], 1.5, 300, (100, 400));
+        assert_eq!(lower, [RECT { left: 15, top: 330, right: 60, bottom: 337 }]);
+        assert_eq!(clip, same_clip);
+        assert_eq!(clip, [Rect::new(10.0, 20.0, 30.0, 7.0 / 1.5)]);
+        // Nothing of a part past the buffer.
+        assert!(whole_pixel_parts(&[slider], 1.5, 400, (100, 400)).0.is_empty());
     }
 }

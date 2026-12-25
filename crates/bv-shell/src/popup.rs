@@ -36,7 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-use crate::placement::{hidden_origin, lerp, visible_part};
+use crate::placement::{hidden_origin, lerp, visible_part, Edge};
 use crate::screen::Layout;
 
 /// Class of the context menu window.
@@ -365,8 +365,8 @@ impl Popup {
         self.origin.get()
     }
 
-    /// Resizes the surface of a shown popup and paints it (height changes of the
-    /// flyout); [`set_frame`](Self::set_frame) then gives the window the same size.
+    /// Resizes the surface of a shown popup and paints it (a bubble's new
+    /// content); [`set_frame`](Self::set_frame) then gives the window the same size.
     /// Sends no window message, so the caller may hold its state while painting.
     pub fn resize_render(
         &self,
@@ -380,6 +380,48 @@ impl Popup {
         let Some(surface) = surface.as_mut() else { return Ok(()) };
         surface.resize(graphics, w, h, self.scale.get())?;
         surface.render(graphics, text_scale, paint)
+    }
+
+    /// One frame of a height change of a shown popup: paints it, then shows it and gives the
+    /// window its place and size in the same compositor frame, so that the edge that stays
+    /// in place, and what stands against it, never move. `tallest` is the greatest height
+    /// (physical pixels) of the whole change. `paint` runs with the caller's state held;
+    /// [`show_tall`](Self::show_tall) sends window messages and must not.
+    pub fn draw_tall(
+        &self,
+        graphics: &Graphics,
+        size: (i32, i32),
+        tallest: i32,
+        text_scale: f32,
+        paint: impl FnOnce(&mut Canvas<'_>),
+    ) -> Result<(), GraphicsError> {
+        let at_bottom = self.layout.get().is_none_or(|l| l.edge != Edge::Top);
+        let mut surface = self.surface.borrow_mut();
+        let Some(surface) = surface.as_mut() else { return Ok(()) };
+        let size = (size.0.max(1) as u32, size.1.max(1) as u32);
+        surface.draw_tall(graphics, size, tallest.max(1) as u32, at_bottom, text_scale, paint)
+    }
+
+    /// Shows the frame painted by [`draw_tall`](Self::draw_tall) and moves the window with it.
+    pub fn show_tall(
+        &self,
+        graphics: &Graphics,
+        origin: (i32, i32),
+        size: (i32, i32),
+    ) -> Result<(), GraphicsError> {
+        self.size.set(size);
+        self.origin.set(origin);
+        let Some(layout) = self.layout.get() else { return Ok(()) };
+        // Right after a composition pass: the whole frame's time is left for the picture
+        // and the window to change together. Without a compositor clock, at once.
+        // SAFETY: plain call.
+        let _ = unsafe { DwmFlush() };
+        let (_, offset) = visible_part(origin, size, &layout.monitor);
+        if let Some(surface) = self.surface.borrow_mut().as_mut() {
+            surface.show_drawn(graphics, offset.0, offset.1)?;
+        }
+        self.place(graphics, layout, origin, Layer::Keep);
+        Ok(())
     }
 
     /// Moves and sizes a shown popup in one step, keeping its place in the z-order.

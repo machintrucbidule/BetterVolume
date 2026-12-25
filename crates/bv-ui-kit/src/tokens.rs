@@ -234,6 +234,12 @@ pub mod menu {
     pub const ICON_GAP: f32 = 12.0;
     /// Space after the label, up to the highlight's right edge.
     pub const LABEL_RIGHT: f32 = 24.0;
+    /// Widest label at 100 % text scaling (grows with the text); a longer one is ellipsised.
+    pub const LABEL_MAX: f32 = 360.0;
+    /// Size of the check mark at the right end of the current choice's entry.
+    pub const CHECK_SIZE: f32 = 16.0;
+    /// Space between the check mark and the highlight's right edge.
+    pub const CHECK_RIGHT: f32 = 12.0;
     /// Total height of a separator (line included).
     pub const SEPARATOR_HEIGHT: f32 = 9.0;
     /// Narrowest menu.

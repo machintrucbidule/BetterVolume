@@ -147,6 +147,8 @@ pub struct General {
     pub volume_bubble: bool,
     /// FR-055: what the sliders of the flyout show of the live sound level (FR-054).
     pub live_levels: LiveLevels,
+    /// FR-056: whether the flyout's footer has the link to the Windows sound settings.
+    pub sound_settings_link: bool,
     /// FR-078.
     pub tray_icon_style: TrayIconStyle,
     /// FR-083.
@@ -180,6 +182,7 @@ impl Default for General {
             switch_notification: true,
             volume_bubble: true,
             live_levels: LiveLevels::Off,
+            sound_settings_link: true,
             tray_icon_style: TrayIconStyle::default(),
             tray_icon_size: TrayIconSize::default(),
             tray_icon_look: TrayIconLook::default(),
@@ -473,6 +476,7 @@ mod tests {
         assert!(general.switch_notification);
         assert!(general.volume_bubble);
         assert_eq!(general.live_levels, LiveLevels::Off, "FR-055: off by default");
+        assert!(general.sound_settings_link, "FR-056: shown by default");
         assert_eq!(general.tray_icon_style, TrayIconStyle::SameAsWindows);
         assert_eq!(general.tray_icon_size, TrayIconSize::SameAsWindows);
         assert_eq!(general.tray_icon_look, TrayIconLook::Windows);

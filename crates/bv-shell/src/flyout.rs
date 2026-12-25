@@ -68,6 +68,12 @@ struct Resize {
     started: Instant,
 }
 
+impl Resize {
+    fn tallest(&self) -> f32 {
+        self.from.max(self.to)
+    }
+}
+
 /// The flyout's state while it is shown.
 #[derive(Default)]
 pub(crate) struct FlyoutState {
@@ -435,7 +441,10 @@ impl Shell {
             let mut state = self.flyout_state.borrow_mut();
             (state.view.take(), state.theme, state.layout)
         };
-        let (Some(view), Some(theme), Some(layout)) = (view, theme, layout) else { return };
+        let (Some(mut view), Some(theme), Some(layout)) = (view, theme, layout) else { return };
+        // A height change under way ends here: the final height, at its final place.
+        view.end_transition();
+        view.set_shown_height(view.height());
         let size = pixels(view.width(), view.height(), layout.scale);
         let paint = |c: &mut bv_ui_kit::backend::Canvas<'_>| view.paint(c, &theme);
         let painted =
@@ -444,9 +453,14 @@ impl Shell {
         state.shown = view.height();
         state.resize = None;
         state.view = Some(view);
-        if painted.is_none() {
-            drop(state);
-            self.hide_flyout();
+        drop(state);
+        match painted {
+            Some(graphics) => {
+                let margin = (MARGIN * layout.scale).round() as i32;
+                let origin = flyout_origin(size, &layout.area, layout.edge, margin, layout.rtl);
+                popup.set_frame(&graphics, origin, size);
+            }
+            None => self.hide_flyout(),
         }
     }
 
@@ -484,25 +498,32 @@ impl Shell {
         }
         let progress = FLYOUT_RESIZE.progress(elapsed);
         let height = resize.from + (resize.to - resize.from) * progress;
-        self.show_height(popup, graphics, height);
+        let scale = self.flyout_state.borrow().layout.map_or(1.0, |l| l.scale);
+        self.show_height(
+            popup,
+            graphics,
+            whole_pixels_from(resize.to, height, scale),
+            resize.tallest(),
+        );
     }
 
     /// The end of a height change: the final height, the previous content forgotten.
     fn finish_resize(&self, popup: &Popup, graphics: &Graphics) {
         // SAFETY: a timer of our own window.
         let _ = unsafe { KillTimer(Some(popup.window()), TIMER_RESIZE) };
-        let height = {
+        let (height, tallest) = {
             let mut state = self.flyout_state.borrow_mut();
-            state.resize = None;
+            let tallest = state.resize.take().map_or(0.0, |r| r.tallest());
             let Some(view) = state.view.as_mut() else { return };
             view.end_transition();
-            view.height()
+            (view.height(), tallest)
         };
-        self.show_height(popup, graphics, height);
+        self.show_height(popup, graphics, height, tallest);
     }
 
     /// Gives the window `height` DIPs, bottom (or top, for a top taskbar) edge in place.
-    fn show_height(&self, popup: &Popup, graphics: &Graphics, height: f32) {
+    /// `tallest`: the greatest height of the change it belongs to.
+    fn show_height(&self, popup: &Popup, graphics: &Graphics, height: f32, tallest: f32) {
         let (size, origin) = {
             let mut guard = self.flyout_state.borrow_mut();
             let state = &mut *guard;
@@ -511,6 +532,7 @@ impl Shell {
             view.set_shown_height(height);
             state.shown = height;
             let size = pixels(view.width(), height, layout.scale);
+            let tallest = pixels(view.width(), tallest.max(height), layout.scale).1;
             let margin = (MARGIN * layout.scale).round() as i32;
             let origin = flyout_origin(size, &layout.area, layout.edge, margin, layout.rtl);
             let view = &*view;
@@ -520,7 +542,8 @@ impl Shell {
                 self.recover_flyout(popup);
                 return;
             }
-            match popup.resize_render(graphics, size, theme.text_scale, |c| view.paint(c, &theme)) {
+            let paint = |c: &mut bv_ui_kit::backend::Canvas<'_>| view.paint(c, &theme);
+            match popup.draw_tall(graphics, size, tallest, theme.text_scale, paint) {
                 Ok(()) if view.at_rest() => {
                     state.last_frame = Some(Frame {
                         content: view.content().clone(),
@@ -540,7 +563,10 @@ impl Shell {
             (size, origin)
         };
         // Without holding the state: moving the window sends it messages.
-        popup.set_frame(graphics, origin, size);
+        if let Err(error) = popup.show_tall(graphics, origin, size) {
+            crate::log::error(&format!("flyout not resized: {error}"));
+            self.recover_flyout(popup);
+        }
     }
 
     fn flyout_window(&self) -> Option<Rc<Popup>> {
@@ -981,6 +1007,14 @@ fn pixels(width: f32, height: f32, scale: f32) -> (i32, i32) {
     ((width * scale).round() as i32, (height * scale).round() as i32)
 }
 
+/// The height closest to `height` that is a whole number of physical pixels away from
+/// `end`: during a change ending at `end`, what stands against the bottom edge is then drawn
+/// at the same fraction of a pixel in every frame (it would tremble by a pixel otherwise).
+fn whole_pixels_from(end: f32, height: f32, scale: f32) -> f32 {
+    let scale = scale.max(0.1);
+    end - ((end - height) * scale).round() / scale
+}
+
 fn shift_down() -> bool {
     // SAFETY: plain query of the keyboard state of this thread.
     unsafe { GetKeyState(i32::from(VK_SHIFT.0)) < 0 }
@@ -1109,6 +1143,20 @@ mod tests {
         assert_eq!(flyout_key(VK_PRIOR.0, false), Some(FlyoutKey::PageUp));
         assert_eq!(flyout_key(VK_SPACE.0, false), Some(FlyoutKey::Activate));
         assert_eq!(flyout_key(0x41, false), None, "letters do nothing");
+    }
+
+    #[test]
+    fn a_height_change_moves_by_whole_pixels_from_its_end() {
+        for scale in [1.0, 1.25, 1.5, 2.25] {
+            let end = 428.3;
+            for height in [428.3, 430.0, 501.77, 608.0, 300.1] {
+                let step = whole_pixels_from(end, height, scale);
+                let away = (step - end) * scale;
+                assert!((away - away.round()).abs() < 0.001, "{height} at {scale}: {away}");
+                assert!((step - height).abs() * scale <= 0.501, "{height} at {scale}: {step}");
+            }
+            assert_eq!(whole_pixels_from(end, end, scale), end);
+        }
     }
 
     #[test]

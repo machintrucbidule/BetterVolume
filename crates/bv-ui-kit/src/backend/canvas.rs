@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_MEASURING_MODE_NATURAL, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_ALIGNMENT_TRAILING,
+    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Imaging::IWICBitmap;
@@ -214,9 +214,7 @@ impl Canvas<'_> {
         }
     }
 
-    /// Runs `draw` moved down by `dy` DIPs (tests: room around a drawing to see that
-    /// nothing of it is cut).
-    #[cfg(test)]
+    /// Runs `draw` moved down by `dy` DIPs.
     pub(crate) fn shifted_down(&mut self, dy: f32, draw: impl FnOnce(&mut Self)) {
         self.transformed([1.0, 1.0], [0.0, dy], draw);
     }
@@ -322,6 +320,30 @@ impl Canvas<'_> {
 
     /// Draws one line of text in `r` (clipped to it), centred vertically.
     pub fn text(&mut self, text: &str, style: TextStyle, r: Rect, align: TextAlign, c: Color) {
+        self.text_line(text, style, r, align, false, c);
+    }
+
+    /// Draws one line of text like [`text`](Self::text), ellipsised when it is wider than `r`.
+    pub fn text_ellipsised(
+        &mut self,
+        text: &str,
+        style: TextStyle,
+        r: Rect,
+        align: TextAlign,
+        c: Color,
+    ) {
+        self.text_line(text, style, r, align, true, c);
+    }
+
+    fn text_line(
+        &mut self,
+        text: &str,
+        style: TextStyle,
+        r: Rect,
+        align: TextAlign,
+        ellipsis: bool,
+        c: Color,
+    ) {
         let result = self.graphics.text_format(style, self.text_scale).and_then(|format| {
             let alignment = match align {
                 TextAlign::Leading => DWRITE_TEXT_ALIGNMENT_LEADING,
@@ -330,6 +352,20 @@ impl Canvas<'_> {
             };
             // SAFETY: plain setter; formats are only used on this thread, one draw at a time.
             unsafe { format.SetTextAlignment(alignment) }?;
+            let mut untrimmed = (DWRITE_TRIMMING::default(), None);
+            if ellipsis {
+                let trimming = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    ..Default::default()
+                };
+                // SAFETY: plain calls; the trimming is put back after the draw, as the
+                // format is shared with the texts that are not ellipsised.
+                unsafe {
+                    format.GetTrimming(&mut untrimmed.0, &mut untrimmed.1)?;
+                    let sign = self.graphics.dwrite.CreateEllipsisTrimmingSign(&format)?;
+                    format.SetTrimming(&trimming, &sign)?;
+                }
+            }
             let wide: Vec<u16> = text.encode_utf16().collect();
             let brush = self.brush(c).clone();
             // SAFETY: plain call inside BeginDraw/EndDraw; buffers outlive it.
@@ -343,6 +379,10 @@ impl Canvas<'_> {
                     DWRITE_MEASURING_MODE_NATURAL,
                 )
             };
+            if ellipsis {
+                // SAFETY: as above.
+                unsafe { format.SetTrimming(&untrimmed.0, untrimmed.1.as_ref()) }?;
+            }
             Ok(())
         });
         self.keep(result);

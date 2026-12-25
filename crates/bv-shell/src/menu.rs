@@ -3,8 +3,7 @@
 
 use std::rc::Rc;
 
-use bv_ui_kit::controls::menu::{Menu, MenuEntry, MenuKey, MenuOutcome};
-use bv_ui_kit::icons::Icon;
+use bv_ui_kit::controls::menu::{Menu, MenuEntry, MenuIcon, MenuKey, MenuOutcome};
 use bv_ui_kit::motion::MENU_OPEN;
 use bv_ui_kit::tokens::menu::TASKBAR_GAP;
 use bv_ui_kit::{Point, Theme};
@@ -17,7 +16,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, DispatchMessageW, GetMessageW, PostMessageW,
-    PostQuitMessage, SetForegroundWindow, TrackPopupMenu, TranslateMessage, MF_GRAYED,
+    PostQuitMessage, SetForegroundWindow, TrackPopupMenu, TranslateMessage, MF_CHECKED, MF_GRAYED,
     MF_SEPARATOR, MF_STRING, MSG, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
     TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPM_TOPALIGN, TRACK_POPUP_MENU_FLAGS, WA_INACTIVE,
     WM_ACTIVATE, WM_CANCELMODE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL,
@@ -36,11 +35,13 @@ pub enum MenuLine<T> {
         /// Returned by [`Shell::popup_menu`] when chosen.
         value: T,
         /// Icon before the label.
-        icon: Icon,
+        icon: MenuIcon,
         /// Label (already translated).
         label: String,
         /// Whether it can be chosen.
         enabled: bool,
+        /// For one choice among several: whether it is the current one (check mark).
+        checked: Option<bool>,
     },
     /// A separator line.
     Separator,
@@ -148,9 +149,12 @@ impl Shell {
         let entries = lines
             .iter()
             .map(|line| match line {
-                MenuLine::Item { icon, label, enabled, .. } => {
-                    MenuEntry::Item { icon: *icon, label: label.clone(), enabled: *enabled }
-                }
+                MenuLine::Item { icon, label, enabled, checked, .. } => MenuEntry::Item {
+                    icon: *icon,
+                    label: label.clone(),
+                    enabled: *enabled,
+                    checked: *checked,
+                },
                 MenuLine::Separator => MenuEntry::Separator,
             })
             .collect();
@@ -361,9 +365,12 @@ fn native_menu<T>(owner: HWND, lines: &[MenuLine<T>], x: i32, y: i32) -> Option<
     let menu = unsafe { CreatePopupMenu() }.ok()?;
     for (index, line) in lines.iter().enumerate() {
         let added = match line {
-            MenuLine::Item { label, enabled, .. } => {
-                let text: Vec<u16> = label.encode_utf16().chain(std::iter::once(0)).collect();
-                let flags = if *enabled { MF_STRING } else { MF_STRING | MF_GRAYED };
+            MenuLine::Item { label, enabled, checked, .. } => {
+                // `&` marks a keyboard letter there: a device name shows its own.
+                let text = label.replace('&', "&&");
+                let text: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+                let state = if *enabled { MF_STRING } else { MF_STRING | MF_GRAYED };
+                let flags = if *checked == Some(true) { state | MF_CHECKED } else { state };
                 // SAFETY: valid menu; the text outlives the call (the menu copies it).
                 unsafe { AppendMenuW(menu, flags, index + 1, PCWSTR(text.as_ptr())) }
             }

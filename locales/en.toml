@@ -14,7 +14,7 @@ app.name = "BetterVolume"
 menu.sound_settings = "Sound settings"
 menu.volume_mixer = "Volume mixer"
 menu.sound_panel = "Classic Sound panel"
-menu.settings = "BetterVolume settings"
+menu.settings = "Settings"
 menu.quit = "Quit"
 
 # Tray icon tooltip (FR-012). {device} = display name of the current output,
@@ -39,6 +39,7 @@ flyout.unmute = "Unmute"
 flyout.mute_name = "Mute: {name}"
 flyout.volume_name = "Volume: {name}"
 flyout.sound_settings = "Windows sound settings"
+flyout.settings = "BetterVolume settings"
 
 # Bubble above the taskbar when the current device changes (FR-105): the line
 # under the device name.
@@ -79,6 +80,8 @@ settings.live_levels = "Live sound level"
 settings.live_levels_help = "Shows on the panel’s sliders the sound sent by the output and by each application"
 settings.live_levels_whole = "Whole slider"
 settings.live_levels_volume = "Up to the set volume"
+settings.sound_link = "Windows sound settings link"
+settings.sound_link_help = "The link at the bottom of the panel; hidden, a right click on the icon still opens them"
 settings.flyout_height = "Panel height"
 settings.flyout_height_help = "The whole screen height keeps the panel and its buttons in place"
 settings.flyout_height_full = "Whole screen height"

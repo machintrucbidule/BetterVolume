@@ -14,7 +14,7 @@ use bv_ui_kit::backend::{DeviceKind, Graphics, Pixels, TextAlign};
 use bv_ui_kit::controls::bubble::{self, BubbleContent};
 use bv_ui_kit::controls::device_icon::{self, DeviceIcon};
 use bv_ui_kit::controls::flyout;
-use bv_ui_kit::controls::menu::{Menu, MenuEntry};
+use bv_ui_kit::controls::menu::{Menu, MenuEntry, MenuIcon};
 use bv_ui_kit::controls::tray::{self, DeviceType, TrayIcon, TrayLook};
 use bv_ui_kit::icons::{Icon, VolumeLevel};
 use bv_ui_kit::theme::{Material, Theme, ThemeInputs, ThemeMode};
@@ -128,14 +128,32 @@ fn glyph_sheet(gfx: &Graphics, out: &Path) {
 /// The context menu in both modes, over a sample backdrop standing in for the blur.
 fn menus(gfx: &Graphics, out: &Path) {
     let entries = || {
-        let item =
-            |icon, label: &str, enabled| MenuEntry::Item { icon, label: label.into(), enabled };
+        let item = |icon: Icon, label: &str, enabled| MenuEntry::Item {
+            icon: icon.into(),
+            label: label.into(),
+            enabled,
+            checked: None,
+        };
+        let device = |icon, label: &str, current| MenuEntry::Item {
+            icon: MenuIcon::Device(icon),
+            label: label.into(),
+            enabled: true,
+            checked: Some(current),
+        };
         vec![
+            device(DeviceIcon::DesktopSpeakers, "Enceintes du bureau", false),
+            device(DeviceIcon::WiredHeadphones, "Casque", true),
+            device(
+                DeviceIcon::Tv,
+                "Téléviseur du salon au nom vraiment très long, bien trop long pour un menu",
+                false,
+            ),
+            MenuEntry::Separator,
             item(Icon::SoundSettings, "Paramètres du son", true),
             item(Icon::Mixer, "Mélangeur de volume", true),
             item(Icon::SoundPanel, "Panneau Son classique", true),
             MenuEntry::Separator,
-            item(Icon::Settings, "Paramètres de BetterVolume", false),
+            item(Icon::Settings, "Paramètres", false),
             MenuEntry::Separator,
             item(Icon::Quit, "Quitter", true),
         ]
@@ -528,7 +546,7 @@ fn flyout_content(tab: flyout::FlyoutTab, expanded: bool, tiles: usize) -> flyou
             row(SliderTarget::Main, "Microphone USB", VolumeIcon::Microphone, 80, false)
         },
         footer: Footer {
-            sound_settings: "Paramètres du son Windows".into(),
+            sound_settings: Some("Paramètres du son Windows".into()),
             settings: "Paramètres de BetterVolume".into(),
             settings_enabled: false,
         },

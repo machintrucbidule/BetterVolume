@@ -1033,14 +1033,16 @@ impl FlyoutView {
                 }
             }
         }
-        let mut link = AccessNode::new(
-            access_id(Some(NodeKey::SoundSettings)),
-            AccessRole::Button,
-            &self.content.footer.sound_settings,
-            rect(NodeKey::SoundSettings),
-        );
-        link.focusable = true;
-        root.children.push(link);
+        if let Some(label) = &self.content.footer.sound_settings {
+            let mut link = AccessNode::new(
+                access_id(Some(NodeKey::SoundSettings)),
+                AccessRole::Button,
+                label,
+                rect(NodeKey::SoundSettings),
+            );
+            link.focusable = true;
+            root.children.push(link);
+        }
         let mut settings = AccessNode::new(
             access_id(Some(NodeKey::Settings)),
             AccessRole::Button,

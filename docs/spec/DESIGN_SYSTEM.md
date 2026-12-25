@@ -100,6 +100,8 @@ animation effects, text scaling.
 | Highlight corner radius | 4 |
 | Icon: left offset / size / gap to label | 12 / 16 / 12 |
 | Space after the label | 24 |
+| Widest label | 360 at 100 % text (grows with text scaling), then an ellipsis |
+| Check mark of the current output: size / right offset | 16 / 12, 24 after the label at least |
 | Separator block (line centred) | 9, line spans the full width |
 | Minimum width | 200 |
 | Gap to the taskbar | 8 |
@@ -108,7 +110,9 @@ animation effects, text scaling.
 States: hover = subtle fill (dark `#0FFFFFFF`, light `#09000000`), pressed = tertiary
 subtle fill, disabled = disabled text colour. Corner radius 8 and outline come from the
 Windows frame. Icons: sound settings `E767`, mixer `F4C3`, classic panel `E7F5`, settings
-`E713`, quit `E711`.
+`E713`, quit `E711`, check mark `E73E`; the outputs have their device icon at the same size.
+The check mark's place is kept on every output, so the menu's width does not depend on the
+current one.
 
 Placement: above a bottom taskbar (below a top one, beside a vertical one), centred on the
 tray icon along the taskbar, like the menus of the Windows 11 tray icons (an icon in the
@@ -135,7 +139,7 @@ Windows menu used when drawing fails keeps the pointer placement.
 | Menu open | 200 ms | decelerate | rises from behind the taskbar edge |
 | Menu close | none | — | disappears (Windows menus) |
 | Tooltip | 500 ms delay | — | appears in place, no motion |
-| Flyout height change ("fits the content" only) | 250 ms | decelerate | the edge away from the taskbar moves; the content above the application list stays, the master volume and footer stay against the taskbar, the list is revealed or cut |
+| Flyout height change ("fits the content" only) | 250 ms | decelerate | the edge away from the taskbar moves; the content above the application list stays, the master volume and footer stay against the taskbar, the list is revealed or cut. Steps of whole pixels; the bottom block is painted as it will stand at the end and moved as one piece, so its text and dividers never shift against each other |
 | Bubble open | 250 ms | decelerate | rises from the bottom edge of the screen whatever the taskbar position (from behind a bottom taskbar; in place when a full-screen program is in front), stepped by a 10 ms timer: the UI thread is never held |
 | Bubble close | 167 ms | accelerate | sinks back to the bottom edge, about 2 s after the last update |
 | Live sound level (FR-054) | read every 16 ms | — | rises at once, falls 1.6 track widths/s; its mark holds 1 s then falls 0.9 track widths/s (§12) |

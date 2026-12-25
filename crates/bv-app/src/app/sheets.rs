@@ -20,7 +20,7 @@ use bv_shell::MenuLine;
 use bv_ui_kit::backend::{DeviceKind, Graphics, Pixels};
 use bv_ui_kit::controls::bubble::{self, BubbleContent};
 use bv_ui_kit::controls::device_icon::DeviceIcon;
-use bv_ui_kit::controls::flyout::{self, FlyoutTab, FlyoutView, GraphicsMeasure};
+use bv_ui_kit::controls::flyout::{self, DeviceTile, FlyoutTab, FlyoutView, GraphicsMeasure};
 use bv_ui_kit::controls::menu::{Menu, MenuEntry};
 use bv_ui_kit::controls::settings::{SettingsContent, SettingsKey, SettingsView};
 use bv_ui_kit::theme::{Material, Theme, ThemeInputs, ThemeMode};
@@ -31,9 +31,9 @@ use super::App;
 use crate::setup::{Mode, Setup};
 
 /// Width of the settings window (its default) and a height tall enough for every page.
-const SETTINGS: (f32, f32) = (980.0, 1500.0);
+const SETTINGS: (f32, f32) = (980.0, 1900.0);
 /// The narrowest settings window, for the longest texts.
-const NARROW: (f32, f32) = (680.0, 1900.0);
+const NARROW: (f32, f32) = (680.0, 2700.0);
 
 fn device(id: &str, name: &str, form_factor: FormFactor, bus: Bus) -> DeviceInfo {
     DeviceInfo {
@@ -194,11 +194,13 @@ impl Sheets {
     }
 }
 
-fn menu_entries(language: Language) -> Vec<MenuEntry> {
-    crate::menu(language)
+fn menu_entries(language: Language, outputs: Vec<DeviceTile>) -> Vec<MenuEntry> {
+    crate::menu(language, outputs)
         .into_iter()
         .map(|line| match line {
-            MenuLine::Item { icon, label, enabled, .. } => MenuEntry::Item { icon, label, enabled },
+            MenuLine::Item { icon, label, enabled, checked, .. } => {
+                MenuEntry::Item { icon, label, enabled, checked }
+            }
             MenuLine::Separator => MenuEntry::Separator,
         })
         .collect()
@@ -225,7 +227,8 @@ fn render_language(sheets: &Sheets, language: Language, tooltips: &mut String) {
 
     // Tray menu.
     let theme = shell_theme();
-    let menu = Menu::measured(menu_entries(language), &sheets.gfx, 1.0);
+    let menu =
+        Menu::measured(menu_entries(language, app.device_tiles(Flow::Output)), &sheets.gfx, 1.0);
     let (w, h) = menu.size().to_pixels(1.0);
     let image = sheets
         .gfx
