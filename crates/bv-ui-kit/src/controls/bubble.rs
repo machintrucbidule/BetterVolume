@@ -3,8 +3,8 @@
 //! volume indicator. It never takes the focus and lets clicks through; the shell shows
 //! it bottom centre above the taskbar and hides it after a while.
 //!
-//! The window frame draws the rounded corners and the shadow; the bubble paints an opaque
-//! surface, as the Windows indicator looks (its material is all but opaque).
+//! The window frame draws the rounded corners, the shadow and the translucent material; the
+//! bubble only adds the tint, like the flyout and the menu.
 
 use crate::backend::{Canvas, Graphics, TextAlign};
 use crate::controls::device_icon::{self, DeviceIcon};
@@ -49,9 +49,16 @@ pub enum BubbleContent {
     },
 }
 
-/// The theme the bubble is painted with: the shell theme on an opaque surface.
+/// The theme the bubble is painted with: the shell theme, so the translucent material and
+/// tint of the flyout and the menu, over the solid colour the Windows indicator falls back
+/// to when Windows does not draw the material (transparency effects off, older builds).
 pub fn theme(shell: Theme) -> Theme {
-    Theme { material: Material::Solid(shell.controls.solid), ..shell }
+    let fallback = shell.controls.solid;
+    let material = match shell.material {
+        Material::Acrylic { tint, .. } => Material::Acrylic { tint, fallback },
+        Material::Solid(_) => Material::Solid(fallback),
+    };
+    Theme { material, ..shell }
 }
 
 /// Size of the bubble for `content`, in DIPs.
@@ -177,6 +184,8 @@ fn two_lines(canvas: &mut Canvas<'_>, theme: &Theme, name: &str, kind: &str, siz
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::HighContrastColors;
+    use crate::{Color, ThemeInputs, ThemeMode};
 
     #[test]
     fn the_volume_layout_matches_the_windows_indicator() {
@@ -189,8 +198,42 @@ mod tests {
     }
 
     #[test]
-    fn the_bubble_is_opaque() {
-        let shell = Theme::shell(&crate::ThemeInputs::default());
+    fn the_bubble_is_translucent_like_the_flyout() {
+        for system_mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let inputs = ThemeInputs { system_mode, transparency: true, ..ThemeInputs::default() };
+            let shell = Theme::shell(&inputs);
+            let Material::Acrylic { tint, .. } = shell.material else {
+                panic!("the flyout is translucent")
+            };
+            let bubble = theme(shell);
+            let fallback = shell.controls.solid;
+            assert_eq!(bubble.material, Material::Acrylic { tint, fallback });
+            // Windows refused the material: the solid colour of its own indicator.
+            assert_eq!(bubble.opaque().material, Material::Solid(fallback));
+        }
+    }
+
+    #[test]
+    fn the_bubble_is_opaque_without_transparency_effects() {
+        let inputs = ThemeInputs { transparency: false, ..ThemeInputs::default() };
+        let shell = Theme::shell(&inputs);
         assert_eq!(theme(shell).material, Material::Solid(shell.controls.solid));
+        // High contrast: the user's window colour, even with transparency effects on.
+        let colours = HighContrastColors {
+            window: Color::BLACK,
+            window_text: Color::WHITE,
+            highlight: Color::WHITE,
+            highlight_text: Color::BLACK,
+            gray_text: Color::WHITE,
+            button_face: Color::BLACK,
+            button_text: Color::WHITE,
+            hotlight: Color::WHITE,
+        };
+        let inputs = ThemeInputs {
+            transparency: true,
+            high_contrast: Some(colours),
+            ..ThemeInputs::default()
+        };
+        assert_eq!(theme(Theme::shell(&inputs)).material, Material::Solid(Color::BLACK));
     }
 }

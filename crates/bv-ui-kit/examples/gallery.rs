@@ -1143,7 +1143,8 @@ fn bubbles(gfx: &Graphics, out: &Path) {
         (ThemeMode::Dark, "dark", Color::rgb(0x181818)),
         (ThemeMode::Light, "light", Color::rgb(0xE8E8E8)),
     ] {
-        let theme = bubble::theme(theme(mode));
+        // No system backdrop in a picture: the solid colour.
+        let theme = bubble::theme(theme(mode)).opaque();
         for (scale, text_scale, tag) in
             [(1.0f32, 1.0f32, "100"), (1.5, 1.0, "150"), (2.25, 1.0, "225"), (1.0, 1.5, "texte150")]
         {

@@ -443,9 +443,13 @@ glyph, bar and number to the pixel.
 
 - Window: passive (no focus, layered and transparent to clicks), Windows frame for the
   rounded corners (8) and the shadow, frame outline removed (the indicator has none).
-  Opaque fill `controls.solid` (`#2C2C2C` dark, `#F9F9F9` light; the indicator's
-  material looks opaque); shell theme (system mode); high contrast: system colours and
-  an outline.
+  Material and tint of the flyout and the menu (§2), so what lies behind shows through,
+  blurred. Windows draws the material of an inactive window as a plain colour and the
+  bubble is never active: its frame is marked active when the window is created. Solid
+  `controls.solid` (`#2C2C2C` dark, `#F9F9F9` light, the colours the indicator itself falls
+  back to) when transparency effects are off or the material is refused; if Windows itself
+  draws a plain colour instead (energy saver), that colour under the tint; shell theme
+  (system mode); high contrast: system colours and an outline.
 - Place: bottom centre of the usable area of the taskbar's monitor, 14 DIP above its
   bottom (truncated to pixels: 31 px at 225 %, as measured), whatever the taskbar
   position: above a bottom taskbar, above the screen's bottom edge with a taskbar at the

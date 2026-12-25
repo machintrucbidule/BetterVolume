@@ -326,7 +326,7 @@ impl Painter<'_> {
         name: &str,
         kind: &str,
     ) -> (String, Point) {
-        let theme = bubble::theme(shell_theme(mode));
+        let theme = bubble::theme(shell_theme(mode)).opaque();
         let content = BubbleContent::Device { icon, name: name.to_owned(), kind: kind.to_owned() };
         let size = bubble::size(&content, &self.out.gfx, 1.0);
         let (w, h) = size.to_pixels(SCALE);

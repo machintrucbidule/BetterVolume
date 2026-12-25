@@ -596,7 +596,7 @@ fn panel(out: &mut Output, mode: ThemeMode) -> String {
 /// The device bubble above the taskbar, with the tray icon, in a theme.
 fn bubble_scene(out: &mut Output, mode: ThemeMode) -> String {
     let app = app();
-    let theme = bubble::theme(shell_theme(mode));
+    let theme = bubble::theme(shell_theme(mode)).opaque();
     let content = BubbleContent::Device {
         icon: DeviceIcon::GamingHeadset,
         name: "Headset".into(),

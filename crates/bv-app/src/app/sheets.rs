@@ -243,7 +243,7 @@ fn render_language(sheets: &Sheets, language: Language, tooltips: &mut String) {
     sheets.write(language, n, "menu", &image);
 
     // Bubbles above the taskbar.
-    let bubble_theme = bubble::theme(shell_theme());
+    let bubble_theme = bubble::theme(shell_theme()).opaque();
     for (name, icon, device, kind) in [
         ("bubble", DeviceIcon::WiredHeadphones, "Headphones", Msg::BubbleOutput),
         ("bubble-calls", DeviceIcon::DeskMicrophone, "Microphone", Msg::BubbleInputCalls),

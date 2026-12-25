@@ -18,7 +18,7 @@ use bv_ui_kit::theme::Material;
 use bv_ui_kit::tokens::popup::ROUND_CORNERS;
 use bv_ui_kit::{Theme, ThemeMode};
 use windows::core::{w, BOOL, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmFlush, DwmSetWindowAttribute, DWMSBT_NONE,
     DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_SYSTEMBACKDROP_TYPE,
@@ -28,12 +28,12 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, GetForegroundWindow, IsWindow, IsWindowVisible, LoadCursorW,
-    RegisterClassW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA, WINDOW_EX_STYLE, WNDCLASSW, WNDPROC,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, IsWindow, IsWindowVisible,
+    LoadCursorW, RegisterClassW, SetForegroundWindow, SetLayeredWindowAttributes,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA, WINDOW_EX_STYLE, WM_NCACTIVATE,
+    WNDCLASSW, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::placement::{hidden_origin, lerp, visible_part, Edge};
@@ -131,6 +131,10 @@ impl Popup {
         unsafe {
             SetLayeredWindowAttributes(popup.window, COLORREF(0), 255, LWA_ALPHA)?;
             set_attribute(popup.window, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE);
+            // Windows draws the translucent material of an inactive window as a plain
+            // colour, and this one is never activated: its frame is marked active, once
+            // (only an activation change would undo it). The focus does not move.
+            DefWindowProcW(popup.window, WM_NCACTIVATE, WPARAM(1), LPARAM(0));
         }
         Ok(popup)
     }
@@ -575,4 +579,36 @@ unsafe fn set_attribute<T>(window: HWND, attribute: DWMWINDOWATTRIBUTE, value: &
         DwmSetWindowAttribute(window, attribute, (value as *const T).cast(), size_of::<T>() as u32)
     }
     .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::Foundation::LRESULT;
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowInfo, WINDOWINFO};
+
+    use super::*;
+
+    unsafe extern "system" fn procedure(
+        window: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        // SAFETY: the message as Windows sent it.
+        unsafe { DefWindowProcW(window, message, wparam, lparam) }
+    }
+
+    #[test]
+    fn the_bubble_frame_counts_as_active_without_the_focus() {
+        register_classes(Some(procedure)).unwrap();
+        let popup = Popup::create_passive_framed(HWND::default(), BUBBLE_CLASS).unwrap();
+        let mut info =
+            WINDOWINFO { cbSize: size_of::<WINDOWINFO>() as u32, ..WINDOWINFO::default() };
+        // SAFETY: our own window; the structure carries its size.
+        unsafe { GetWindowInfo(popup.window(), &mut info) }.unwrap();
+        // WS_ACTIVECAPTION: otherwise Windows draws a plain colour for the material.
+        assert_eq!(info.dwWindowStatus, 1);
+        // SAFETY: plain query.
+        assert_ne!(unsafe { GetForegroundWindow() }, popup.window());
+    }
 }

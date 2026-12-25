@@ -355,7 +355,8 @@ and notifications" (FR-140, FR-082, FR-055, FR-056, FR-077).
 
 ## 7. Device-switch bubble
 
-- **FR-105** Small custom bubble, Windows 11 volume-indicator style, at the bottom centre of
+- **FR-105** Small custom bubble, Windows 11 volume-indicator style (translucent like it and
+  like the flyout; opaque when Windows' transparency effects are off), at the bottom centre of
   the screen (just above the taskbar when it is at the bottom), where Windows shows its own
   volume indicator whatever the taskbar position:
   device icon + display name + kind ("Audio output" / "Microphone", with "· calls" when
